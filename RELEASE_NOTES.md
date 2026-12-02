@@ -1,5 +1,22 @@
 # Release Notes
 
+## 1.15.0 - 2026-12-01
+
+### Your Keys and Passwords Now Live in Obsidian's Secret Storage
+
+Eagle Bridge used to save API keys and passwords as plain text in the plugin's `data.json`, inside your vault. That made it risky to keep the `.obsidian` folder in git or in a synced backup. They now live in Obsidian's secret storage, and `data.json` only remembers the name of each secret.
+
+* **Nothing to do on the computer you already use.** The first start after updating moves your saved AI keys, R2, S3 and ImgHippo keys, WebDAV user name and password, and custom upload header values into secret storage, then removes them from `data.json`.
+* **Pickers instead of text boxes.** Each credential field in the settings now picks a secret. The custom upload server lists its headers, each with a name and a secret.
+* **A missing secret stops the request.** If a chosen secret has no value on this computer, an upload or AI request says so and sends nothing. It no longer goes out without credentials or quietly switches to another cloud provider.
+* **Export and import still work.** A settings file lists the secret names and only carries their values when **Include passwords and API keys** is on. Older settings files and plain copies of `data.json` still import. Before an import replaces a secret that already exists, you are told its name.
+
+### Things to Know Before Updating
+
+* **Obsidian 1.11.4 or newer is required.** Older versions of Obsidian have no secret storage and will not offer this update.
+* **Secrets belong to Obsidian on each computer, not to the vault.** On another computer, the same secret names show with no values. Enter them once there, or import an export made with **Include passwords and API keys** on.
+* **Going back to an older Eagle Bridge version after updating** finds no keys in `data.json`, so every provider looks unset until you enter them again.
+
 ## 1.14.0 - 2026-10-12
 
 ### Export and Import Your Settings

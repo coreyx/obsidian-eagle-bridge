@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [1.15.0] - 2026-12-01
+
 ### Security
 - **Credentials Moved Out of `data.json`**: AI provider API keys, the R2, ImgHippo and S3 keys, the WebDAV user name and password, and the values of custom upload headers are now kept in Obsidian's secret storage. `data.json` holds only the name of each secret, so a vault's `.obsidian` folder can be put in git. The first start after updating moves your saved credentials over and removes them from `data.json`; nothing needs re-entering on that computer.
 
