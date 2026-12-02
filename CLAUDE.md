@@ -56,6 +56,4 @@ Work follows the spec workflow in `~/.claude/rules/` (loaded each session): a sp
 
 ## Release
 
-Releases go through the `prepare-release` skill, and only when the user asks. It derives the version from the commits, bumps `manifest.json` and `versions.json`, and finalizes `CHANGELOG.md` and `RELEASE_NOTES.md`. Pushing a tag runs `.github/workflows/release.yml`, which builds and creates the GitHub release with `main.js`, `manifest.json` and `styles.css`.
-
-Note: `package.json` has an `npm run version` script that calls `version-bump.mjs`, which is not in the repository, so that script does not work.
+Releases go through the `prepare-release` skill, and only when the user asks. It derives the version from the commits, bumps `manifest.json` and `versions.json`, and finalizes `CHANGELOG.md` and `RELEASE_NOTES.md`. Pushing a tag is meant to run `.github/workflows/release.yml`, but GitHub Actions is off on this fork, so the release is made by hand: build, then `gh release create <version> main.js manifest.json styles.css --repo coreyx/obsidian-eagle-bridge --verify-tag --notes-file <notes>`. There is no `npm run version` script; the version files are edited by `prepare-release`.

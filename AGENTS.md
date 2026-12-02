@@ -11,8 +11,6 @@ npm run dev
 # Production build (type-check + bundle)
 npm run build
 
-# Version bump (updates manifest.json + versions.json)
-npm run version
 ```
 
 ## Project Structure
