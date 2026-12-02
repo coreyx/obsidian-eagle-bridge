@@ -2753,7 +2753,7 @@ export default class CMDSPACELinkEagle extends Plugin {
 							return await this.resolveMirroredEagleFolder(activeFile);
 						},
 						sourcePageUrl: context.sourceInfo?.pageUrl,
-						ai: new AiAssistant(() => this.settings, () => this.api.listTags()),
+						ai: new AiAssistant(() => this.settings, () => this.api.listTags(), this.app.secretStorage),
 						hintTemplates: this.settings.aiHintTemplates,
 					}
 				);

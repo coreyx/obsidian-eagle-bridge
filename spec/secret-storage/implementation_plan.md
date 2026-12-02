@@ -78,7 +78,7 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 - [x] **TASK-10:** Make `createCloudProvider(config, reader)` and `isCloudProviderConfigured(config, reader)` take the persisted config and a reader. `isCloudProviderConfigured` is true only when every required secret resolves non-empty. Provider classes (`R2Provider`, `S3Provider`, `WebDAVProvider`, `ImgHippoProvider`, `CustomProvider`) take the resolved config, so request code is unchanged. A missing secret returns `{ success: false, error }` before any `fetch`.
 
 #### [MODIFY] `src/ai-providers.ts`
-- [ ] **TASK-11:** Resolve the config at the top of `createClient`, `listAiModels` and the LM Studio detection path, so `AnthropicClient` and `OpenAiStyleClient` receive plain values. A missing secret throws `AiError` with the clear message. No key or `Authorization` value ever appears in an error string or log line.
+- [x] **TASK-11:** Resolve the config at the top of `createClient`, `listAiModels` and the LM Studio detection path, so `AnthropicClient` and `OpenAiStyleClient` receive plain values. A missing secret throws `AiError` with the clear message. No key or `Authorization` value ever appears in an error string or log line.
 
 ### Settings tab
 

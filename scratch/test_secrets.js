@@ -284,6 +284,30 @@ function cloudConfigs(ids) {
 	globalThis.__pendingChecks = Promise.all([globalThis.__pendingChecks, legacy]);
 }
 
+// ── AI providers ─────────────────────────────────────────────────────────────
+
+{
+	const ai = load('src/ai-providers.ts');
+	const missing = [
+		['anthropic', { apiKeySecret: 'ai-gone', model: 'm' }],
+		['openai', { apiKeySecret: 'ai-gone', model: 'm' }],
+		['gemini', { apiKeySecret: 'ai-gone', model: 'm' }],
+		['openai-compatible', { apiKeySecret: 'ai-gone', model: 'm', baseUrl: 'https://llm.example.com/v1' }],
+		['lmstudio', { apiKeySecret: 'ai-gone', model: 'm', baseUrl: 'http://localhost:1234/v1' }],
+	];
+	const aiChecks = missing.map(([provider, config]) => {
+		const before = globalThis.__requestCount;
+		return ai.listAiModels(provider, config, fakeStore()).then(
+			() => check(`missing AI key: ${provider} does not proceed`, () => false),
+			error => {
+				check(`missing AI key: ${provider} stops with the secret named and sends no request`, () =>
+					error instanceof ai.AiError && /ai-gone/.test(error.message) && globalThis.__requestCount === before);
+			}
+		);
+	});
+	globalThis.__pendingChecks = Promise.all([globalThis.__pendingChecks, ...aiChecks]);
+}
+
 // ── Finish ───────────────────────────────────────────────────────────────────
 
 // Waits for the upload checks above, then runs last so it covers everything printed

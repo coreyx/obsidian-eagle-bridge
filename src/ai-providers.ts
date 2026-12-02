@@ -9,7 +9,9 @@ import {
 	CMDSPACEEagleSettings,
 	EagleAiAssistant,
 	EagleTag,
+	ResolvedAiProviderConfig,
 } from './types';
+import { SecretMissingError, SecretReader, resolveAiConfig } from './secrets';
 
 export const AI_PROVIDER_LABELS: Record<AiProviderType, string> = {
 	none: 'None',
@@ -113,7 +115,7 @@ const ANTHROPIC_BASE_URL = 'https://api.anthropic.com/v1';
 const ANTHROPIC_VERSION = '2023-06-01';
 
 class AnthropicClient implements AiClient {
-	constructor(private config: AiProviderConfig) {}
+	constructor(private config: ResolvedAiProviderConfig) {}
 
 	async listModels(): Promise<string[]> {
 		const ids: string[] = [];
@@ -438,9 +440,20 @@ async function pickLmStudioModel(baseUrl: string, apiKey: string): Promise<strin
 
 // ── Client selection ─────────────────────────────────────────────────────
 
-async function createClient(provider: AiProviderType, config: AiProviderConfig | undefined): Promise<AiClient> {
-	if (provider === 'none' || !config) {
+/**
+ * Builds the client for a provider, reading its API key from secret storage. A key that was
+ * chosen but has no value here stops with the secret's name before any request is made.
+ */
+async function createClient(provider: AiProviderType, savedConfig: AiProviderConfig | undefined, secrets: SecretReader): Promise<AiClient> {
+	if (provider === 'none' || !savedConfig) {
 		throw new AiError('No AI provider is selected. Choose one in Settings → Eagle Bridge → AI.');
+	}
+	let config: ResolvedAiProviderConfig;
+	try {
+		config = resolveAiConfig(secrets, savedConfig);
+	} catch (error) {
+		if (error instanceof SecretMissingError) throw new AiError(error.message);
+		throw error;
 	}
 	const label = AI_PROVIDER_LABELS[provider];
 
@@ -467,11 +480,21 @@ async function createClient(provider: AiProviderType, config: AiProviderConfig |
 }
 
 /** Model names offered by a provider, for the settings tab. Also proves the key works. */
-export async function listAiModels(provider: AiProviderType, config: AiProviderConfig): Promise<string[]> {
+export async function listAiModels(provider: AiProviderType, config: AiProviderConfig, secrets: SecretReader): Promise<string[]> {
 	// Listing models does not need one to be chosen yet
-	const client = provider === 'lmstudio'
-		? new OpenAiStyleClient(AI_PROVIDER_LABELS.lmstudio, config.baseUrl || LM_STUDIO_DEFAULT_URL, config.apiKey, config.model)
-		: await createClient(provider, { ...config, model: config.model || 'unset' });
+	let client: AiClient;
+	if (provider === 'lmstudio') {
+		let resolved: ResolvedAiProviderConfig;
+		try {
+			resolved = resolveAiConfig(secrets, config);
+		} catch (error) {
+			if (error instanceof SecretMissingError) throw new AiError(error.message);
+			throw error;
+		}
+		client = new OpenAiStyleClient(AI_PROVIDER_LABELS.lmstudio, resolved.baseUrl || LM_STUDIO_DEFAULT_URL, resolved.apiKey, resolved.model);
+	} else {
+		client = await createClient(provider, { ...config, model: config.model || 'unset' }, secrets);
+	}
 	return client.listModels();
 }
 
@@ -847,7 +870,8 @@ export class AiAssistant implements EagleAiAssistant {
 
 	constructor(
 		private getSettings: () => CMDSPACEEagleSettings,
-		private listTags: () => Promise<EagleTag[]>
+		private listTags: () => Promise<EagleTag[]>,
+		private secrets: SecretReader
 	) {}
 
 	async suggestName(imageUrl: string, hints: AiImageHints): Promise<string> {
@@ -908,7 +932,7 @@ export class AiAssistant implements EagleAiAssistant {
 		const settings = this.getSettings();
 		const provider = settings.aiProvider;
 		const isLocalServer = provider === 'lmstudio' || provider === 'openai-compatible';
-		const client = await createClient(provider, provider === 'none' ? undefined : settings.aiProviders[provider]);
+		const client = await createClient(provider, provider === 'none' ? undefined : settings.aiProviders[provider], this.secrets);
 
 		let prepared = this.preparedImages.get(imageUrl);
 		if (!prepared) {
