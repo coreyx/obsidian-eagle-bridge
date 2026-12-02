@@ -7,6 +7,8 @@
 // This file imports only types from Obsidian, so it can be bundled and run in plain Node
 // by scratch/test_secrets.js.
 
+import type { AiProviderConfig, AnyCloudProviderConfig, ResolvedAiProviderConfig, ResolvedCloudProviderConfig } from './types';
+
 /** Where a credential's owner sits in the saved settings. */
 export type CredentialScope = 'ai' | 'cloud' | 'legacy-r2';
 
@@ -88,4 +90,58 @@ export function resolveSecret(reader: SecretReader, id: string | undefined): str
 	const value = reader.getSecret(id);
 	if (value === null || value === '') throw new SecretMissingError(id);
 	return value;
+}
+
+/**
+ * An AI provider's settings with its API key filled in from secret storage. The result is
+ * built for one use and thrown away; it is never saved. Throws SecretMissingError when a key
+ * was chosen but has no value here.
+ */
+export function resolveAiConfig(reader: SecretReader, config: AiProviderConfig): ResolvedAiProviderConfig {
+	const { apiKeySecret, ...rest } = config;
+	return { ...rest, apiKey: resolveSecret(reader, apiKeySecret) };
+}
+
+/**
+ * A cloud provider's settings with every credential filled in from secret storage, in a new
+ * object, so the saved settings are never changed. Custom upload headers whose secret is not
+ * chosen are left out rather than sent empty. Throws SecretMissingError when a credential was
+ * chosen but has no value here.
+ */
+export function resolveCloudConfig(reader: SecretReader, config: AnyCloudProviderConfig): ResolvedCloudProviderConfig {
+	switch (config.type) {
+		case 'r2': {
+			const { apiKeySecret, ...rest } = config;
+			return { ...rest, apiKey: resolveSecret(reader, apiKeySecret) };
+		}
+		case 'imghippo': {
+			const { apiKeySecret, ...rest } = config;
+			return { ...rest, apiKey: resolveSecret(reader, apiKeySecret) };
+		}
+		case 's3': {
+			const { accessKeyIdSecret, secretAccessKeySecret, ...rest } = config;
+			return {
+				...rest,
+				accessKeyId: resolveSecret(reader, accessKeyIdSecret),
+				secretAccessKey: resolveSecret(reader, secretAccessKeySecret),
+			};
+		}
+		case 'webdav': {
+			const { usernameSecret, passwordSecret, ...rest } = config;
+			return {
+				...rest,
+				username: resolveSecret(reader, usernameSecret),
+				password: resolveSecret(reader, passwordSecret),
+			};
+		}
+		case 'custom': {
+			const { headerSecrets, ...rest } = config;
+			const headers: Record<string, string> = {};
+			for (const [name, id] of Object.entries(headerSecrets ?? {})) {
+				const value = resolveSecret(reader, id);
+				if (value) headers[name] = value;
+			}
+			return { ...rest, headers };
+		}
+	}
 }
