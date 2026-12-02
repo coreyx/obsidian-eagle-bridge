@@ -238,6 +238,10 @@ function cloudConfigs(ids) {
 	check('a provider does not count as configured when no secret was chosen', () =>
 		!cloud.isCloudProviderConfigured(cloudConfigs({ r2: '', s3id: '', s3key: '', davUser: '', davPass: '', imghippo: '', header: '' }).webdav, present));
 
+	check('a provider with chosen secrets counts as set up even where they have no value', () =>
+		['r2', 's3', 'webdav', 'imghippo'].every(type => cloud.isCloudProviderSetUp(configs[type]) === true)
+		&& cloud.isCloudProviderSetUp(cloudConfigs({ r2: '', s3id: '', s3key: '', davUser: '', davPass: '', imghippo: '', header: '' }).r2) === false);
+
 	check('a custom provider needs only its upload address', () =>
 		cloud.isCloudProviderConfigured(configs.custom, absent) === true);
 

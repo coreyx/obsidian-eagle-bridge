@@ -38,7 +38,7 @@ import {
 import { EagleSearchModal, ImagePasteChoiceModal, EagleLinkChoiceModal, EagleFolderPickerModal, CanvasNodeChoiceModal } from './modals';
 import { CMDSPACEEagleSettingTab } from './settings';
 import { formatMetadataCard, appendMetadataCard } from './metadata-card';
-import { createCloudProvider, isCloudProviderConfigured, isPublicUrlGone, getMimeType, getExtFromFilename, CloudProvider } from './cloud-providers';
+import { createCloudProvider, isCloudProviderConfigured, isCloudProviderSetUp, isPublicUrlGone, getMimeType, getExtFromFilename, CloudProvider } from './cloud-providers';
 import { migrateSecrets } from './secrets';
 import { ClipboardSourceService, extractDomain, cleanUrl, isValidHttpUrl, isDirectImageUrl } from './clipboard-source';
 import { AiAssistant } from './ai-providers';
@@ -1500,21 +1500,23 @@ export default class CMDSPACELinkEagle extends Plugin {
 		const providerType = this.settings.activeCloudProvider;
 		const config = this.settings.cloudProviders[providerType];
 		
-		if (!config || !isCloudProviderConfigured(config)) {
-			if (this.settings.r2WorkerUrl && this.settings.r2ApiKey) {
+		// A provider that is set up but whose secret is missing here still gets built: it fails
+		// each upload with the secret's name rather than the note quietly linking elsewhere
+		if (!config || !isCloudProviderSetUp(config)) {
+			if (this.settings.r2WorkerUrl && this.settings.r2ApiKeySecret) {
 				return createCloudProvider({
 					type: 'r2',
 					enabled: true,
 					name: 'Cloudflare R2',
 					workerUrl: this.settings.r2WorkerUrl,
-					apiKey: this.settings.r2ApiKey,
+					apiKeySecret: this.settings.r2ApiKeySecret,
 					publicUrl: this.settings.r2PublicUrl,
-				});
+				}, this.app.secretStorage);
 			}
 			return null;
 		}
 
-		return createCloudProvider(config);
+		return createCloudProvider(config, this.app.secretStorage);
 	}
 
 	// Uploads a copy of the file to the active cloud provider and returns its public URL, or
@@ -1774,7 +1776,7 @@ export default class CMDSPACELinkEagle extends Plugin {
 		const providerType = this.settings.activeCloudProvider;
 		const config = this.settings.cloudProviders[providerType];
 		
-		if (config && isCloudProviderConfigured(config) && config.name) {
+		if (config && isCloudProviderSetUp(config) && config.name) {
 			return config.name;
 		}
 		

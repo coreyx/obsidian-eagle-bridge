@@ -771,20 +771,14 @@ export function createCloudProvider(config: AnyCloudProviderConfig, reader: Secr
 	}
 }
 
-/** Whether a credential's secret is chosen and has a value. */
-function hasSecret(reader: SecretReader, id: unknown): boolean {
-	return typeof id === 'string' && id !== '' && !!reader.getSecret(id);
-}
-
 /**
- * Whether a provider has what it needs to work: its addresses, and a value in secret storage
- * for every credential it requires. Checking storage, not just the saved ids, keeps a provider
- * from counting as ready on a computer where its secrets have not been entered yet.
+ * Whether a provider's addresses are filled in and a secret is chosen for every credential it
+ * requires, judged by `hasCredential` for each saved secret id.
  */
-export function isCloudProviderConfigured(config: AnyCloudProviderConfig, reader: SecretReader): boolean {
+function providerIsComplete(config: AnyCloudProviderConfig, hasCredential: (id: unknown) => boolean): boolean {
 	const credentialsPresent = CREDENTIALS
 		.filter(spec => spec.scope === 'cloud' && spec.owner === config.type && spec.required)
-		.every(spec => hasSecret(reader, (config as unknown as Record<string, unknown>)[spec.idField]));
+		.every(spec => hasCredential((config as unknown as Record<string, unknown>)[spec.idField]));
 	switch (config.type) {
 		case 'r2':
 			return !!config.workerUrl && credentialsPresent;
@@ -799,6 +793,25 @@ export function isCloudProviderConfigured(config: AnyCloudProviderConfig, reader
 		default:
 			return false;
 	}
+}
+
+/**
+ * Whether a provider has what it needs to work: its addresses, and a value in secret storage
+ * for every credential it requires. Checking storage, not just the saved ids, keeps a provider
+ * from counting as ready on a computer where its secrets have not been entered yet.
+ */
+export function isCloudProviderConfigured(config: AnyCloudProviderConfig, reader: SecretReader): boolean {
+	return providerIsComplete(config, id => typeof id === 'string' && id !== '' && !!reader.getSecret(id));
+}
+
+/**
+ * Whether the user has set a provider up: its addresses are filled in and a secret is chosen
+ * for every credential, whether or not that secret has a value on this computer. Uploads use
+ * this to go ahead and fail with the missing secret's name, instead of quietly acting as if no
+ * provider was chosen.
+ */
+export function isCloudProviderSetUp(config: AnyCloudProviderConfig): boolean {
+	return providerIsComplete(config, id => typeof id === 'string' && id !== '');
 }
 
 export function getExtFromFilename(filename: string): string {
