@@ -62,7 +62,7 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 ### Types and defaults
 
 #### [MODIFY] `src/types.ts`
-- [ ] **TASK-5:** Replace the plain credential fields on `AiProviderConfig`, `R2ProviderConfig`, `S3ProviderConfig`, `WebDAVProviderConfig`, `ImgHippoProviderConfig` and `CustomProviderConfig` with the id fields above; add resolved counterparts (`Resolved…`) holding the plain values for provider classes and clients; update `DEFAULT_SETTINGS` (ids `''`, `headerSecrets: {}`); keep `r2ApiKey` only as an optional legacy field read by migration, replaced by `r2ApiKeySecret`.
+- [x] **TASK-5:** Replace the plain credential fields on `AiProviderConfig`, `R2ProviderConfig`, `S3ProviderConfig`, `WebDAVProviderConfig`, `ImgHippoProviderConfig` and `CustomProviderConfig` with the id fields above; add resolved counterparts (`Resolved…`) holding the plain values for provider classes and clients; update `DEFAULT_SETTINGS` (ids `''`, `headerSecrets: {}`); keep `r2ApiKey` only as an optional legacy field read by migration, replaced by `r2ApiKeySecret`.
 
 ### Loading, saving and use
 

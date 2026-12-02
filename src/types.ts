@@ -109,12 +109,17 @@ export type AiEffort = 'default' | 'none' | 'low' | 'medium' | 'high';
 export type AiNewTagFormat = 'mix' | 'always' | 'never' | 'custom';
 
 export interface AiProviderConfig {
-	apiKey: string;
+	// Id of the secret holding the API key. The key itself lives in Obsidian's secret storage,
+	// never in data.json. Empty when no key was chosen.
+	apiKeySecret: string;
 	model: string;
 	// Only for providers whose address the user sets (OpenAI-compatible, LM Studio)
 	baseUrl?: string;
 	effort?: AiEffort;
 }
+
+// An AI provider's settings with the key filled in, built at the moment of use and never saved
+export type ResolvedAiProviderConfig = Omit<AiProviderConfig, 'apiKeySecret'> & { apiKey: string };
 
 export type AiProviderConfigs = Record<Exclude<AiProviderType, 'none'>, AiProviderConfig>;
 
@@ -258,7 +263,9 @@ export interface CloudProviderConfig {
 export interface R2ProviderConfig extends CloudProviderConfig {
 	type: 'r2';
 	workerUrl: string;
-	apiKey: string;
+	// Each credential below is the id of a secret in Obsidian's secret storage, not the
+	// value. Empty when none was chosen.
+	apiKeySecret: string;
 	publicUrl: string;
 }
 
@@ -267,16 +274,16 @@ export interface S3ProviderConfig extends CloudProviderConfig {
 	endpoint: string;
 	region: string;
 	bucket: string;
-	accessKeyId: string;
-	secretAccessKey: string;
+	accessKeyIdSecret: string;
+	secretAccessKeySecret: string;
 	publicUrl: string;
 }
 
 export interface WebDAVProviderConfig extends CloudProviderConfig {
 	type: 'webdav';
 	serverUrl: string;
-	username: string;
-	password: string;
+	usernameSecret: string;
+	passwordSecret: string;
 	uploadPath: string;
 	publicUrl: string;
 	disableShareLinkConversion: boolean;
@@ -284,17 +291,33 @@ export interface WebDAVProviderConfig extends CloudProviderConfig {
 
 export interface ImgHippoProviderConfig extends CloudProviderConfig {
 	type: 'imghippo';
-	apiKey: string;
+	apiKeySecret: string;
 }
 
 export interface CustomProviderConfig extends CloudProviderConfig {
 	type: 'custom';
 	uploadUrl: string;
-	headers: Record<string, string>;
+	// Request header name -> id of the secret holding its value. The names stay readable in
+	// data.json; the values, which usually carry a token, do not.
+	headerSecrets: Record<string, string>;
 	publicUrl: string;
 }
 
 export type AnyCloudProviderConfig = R2ProviderConfig | S3ProviderConfig | WebDAVProviderConfig | ImgHippoProviderConfig | CustomProviderConfig;
+
+// The cloud providers' settings with every credential filled in, built at the moment of use
+// and never saved. The provider classes work with these.
+export type ResolvedR2ProviderConfig = Omit<R2ProviderConfig, 'apiKeySecret'> & { apiKey: string };
+export type ResolvedS3ProviderConfig = Omit<S3ProviderConfig, 'accessKeyIdSecret' | 'secretAccessKeySecret'> & { accessKeyId: string; secretAccessKey: string };
+export type ResolvedWebDAVProviderConfig = Omit<WebDAVProviderConfig, 'usernameSecret' | 'passwordSecret'> & { username: string; password: string };
+export type ResolvedImgHippoProviderConfig = Omit<ImgHippoProviderConfig, 'apiKeySecret'> & { apiKey: string };
+export type ResolvedCustomProviderConfig = Omit<CustomProviderConfig, 'headerSecrets'> & { headers: Record<string, string> };
+export type ResolvedCloudProviderConfig =
+	| ResolvedR2ProviderConfig
+	| ResolvedS3ProviderConfig
+	| ResolvedWebDAVProviderConfig
+	| ResolvedImgHippoProviderConfig
+	| ResolvedCustomProviderConfig;
 
 export interface CloudUploadResult {
 	success: boolean;
@@ -363,7 +386,11 @@ export interface CMDSPACEEagleSettings {
 	includeSourceInMetadataCard: MetadataCardImageSource;
 	includeLocalSourceInMetadataCard: boolean;
 	r2WorkerUrl: string;
-	r2ApiKey: string;
+	// Id of the secret holding the key for the older single-provider R2 settings
+	r2ApiKeySecret: string;
+	// The key as older versions saved it. Only read by the migration, which moves it into
+	// secret storage and deletes it; nothing writes it any more.
+	r2ApiKey?: string;
 	r2PublicUrl: string;
 	imageDisplayMode: 'local' | 'cloud' | 'both';
 	embedImageInCard: boolean;
@@ -447,7 +474,7 @@ export const DEFAULT_SETTINGS: CMDSPACEEagleSettings = {
 	includeSourceInMetadataCard: 'page',
 	includeLocalSourceInMetadataCard: false,
 	r2WorkerUrl: '',
-	r2ApiKey: '',
+	r2ApiKeySecret: '',
 	r2PublicUrl: '',
 	imageDisplayMode: 'cloud',
 	embedImageInCard: true,
@@ -461,11 +488,11 @@ export const DEFAULT_SETTINGS: CMDSPACEEagleSettings = {
 	canvasNodeType: 'text',
 	aiProvider: 'none',
 	aiProviders: {
-		anthropic: { apiKey: '', model: 'claude-haiku-5-5' },
-		openai: { apiKey: '', model: '' },
-		gemini: { apiKey: '', model: '' },
-		'openai-compatible': { apiKey: '', model: '', baseUrl: '' },
-		lmstudio: { apiKey: '', model: '', baseUrl: 'http://localhost:1234/v1' },
+		anthropic: { apiKeySecret: '', model: 'claude-haiku-5-5' },
+		openai: { apiKeySecret: '', model: '' },
+		gemini: { apiKeySecret: '', model: '' },
+		'openai-compatible': { apiKeySecret: '', model: '', baseUrl: '' },
+		lmstudio: { apiKeySecret: '', model: '', baseUrl: 'http://localhost:1234/v1' },
 	},
 	aiMaxTags: 6,
 	aiMaxNewTags: 2,
@@ -481,7 +508,7 @@ export const DEFAULT_SETTINGS: CMDSPACEEagleSettings = {
 			enabled: false,
 			name: 'Cloudflare R2',
 			workerUrl: '',
-			apiKey: '',
+			apiKeySecret: '',
 			publicUrl: '',
 		},
 		s3: {
@@ -491,8 +518,8 @@ export const DEFAULT_SETTINGS: CMDSPACEEagleSettings = {
 			endpoint: '',
 			region: 'us-east-1',
 			bucket: '',
-			accessKeyId: '',
-			secretAccessKey: '',
+			accessKeyIdSecret: '',
+			secretAccessKeySecret: '',
 			publicUrl: '',
 		},
 		webdav: {
@@ -500,8 +527,8 @@ export const DEFAULT_SETTINGS: CMDSPACEEagleSettings = {
 			enabled: false,
 			name: 'WebDAV (Synology/NAS)',
 			serverUrl: '',
-			username: '',
-			password: '',
+			usernameSecret: '',
+			passwordSecret: '',
 			uploadPath: '/eagle-uploads',
 			publicUrl: '',
 			disableShareLinkConversion: false,
@@ -510,14 +537,14 @@ export const DEFAULT_SETTINGS: CMDSPACEEagleSettings = {
 			type: 'imghippo',
 			enabled: false,
 			name: 'ImgHippo',
-			apiKey: '',
+			apiKeySecret: '',
 		},
 		custom: {
 			type: 'custom',
 			enabled: false,
 			name: 'Custom Server',
 			uploadUrl: '',
-			headers: {},
+			headerSecrets: {},
 			publicUrl: '',
 		},
 	},
