@@ -44,7 +44,7 @@ BRAT checks for new releases when Obsidian starts. To update on demand, run the 
 ## Requirements
 
 - [Eagle](https://eagle.cool) app running locally
-- Obsidian 1.5.0+
+- Obsidian 1.11.4+
 
 ## Usage
 
@@ -118,6 +118,17 @@ Turn the whole card on or off with **Settings → Embedding → Include metadata
 | **Local file link in the card** | The original file, for images dragged or pasted from your computer |
 
 A row with nothing left in it is dropped, and with every part off no card is added. The same settings apply to the larger card inserted with a link to an item, and to the card added by search. Cards already in your notes keep their text.
+
+### Open in Eagle links
+
+Links that open an item in Eagle (the "Open in Eagle" link in the metadata card, and the item links inserted by search, the paste dialog and the link-paste command) can be written in either of two styles. Choose under **Settings → Embedding → "Open in Eagle" link format**:
+
+| Style | Looks like | Notes |
+|-------|------------|-------|
+| **HTTP** (default) | `http://localhost:41595/item?id=…` | Uses the port from **Eagle API base URL** in **Settings → Connections** |
+| **Eagle protocol** | `eagle://item/…` | The older style |
+
+Links you paste are understood in either style, whatever this setting is, and links already in your notes are not changed. Folder links are always `eagle://folder/…`.
 
 ### Target Folder Routing
 
