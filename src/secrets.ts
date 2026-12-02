@@ -55,3 +55,37 @@ export function customHeaderSecretId(headerName: string): string {
 	const slug = headerName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 	return `${CUSTOM_HEADER_ID_PREFIX}${slug || 'header'}`;
 }
+
+/** The part of Obsidian's secret storage that reading needs. `app.secretStorage` fits it. */
+export interface SecretReader {
+	getSecret(id: string): string | null;
+}
+
+/** Reading and writing, for the migration and for import. `app.secretStorage` fits it. */
+export interface SecretStore extends SecretReader {
+	setSecret(id: string, secret: string): void;
+}
+
+/**
+ * A credential whose id is set in the settings but has no value in secret storage, which
+ * happens on a second computer until the secret is entered there. Callers show the message
+ * as it is. It names the secret and says where to fix it, and never contains a value.
+ */
+export class SecretMissingError extends Error {
+	constructor(public readonly secretId: string) {
+		super(`The secret '${secretId}' is not set. Pick or create it in Settings → Eagle Bridge.`);
+		this.name = 'SecretMissingError';
+	}
+}
+
+/**
+ * The value of the secret with the given id. An empty id means no credential was chosen and
+ * gives an empty string, so providers that run without a key keep working. An id with
+ * nothing behind it throws, so a request is never sent unauthenticated by accident.
+ */
+export function resolveSecret(reader: SecretReader, id: string | undefined): string {
+	if (!id) return '';
+	const value = reader.getSecret(id);
+	if (value === null || value === '') throw new SecretMissingError(id);
+	return value;
+}
