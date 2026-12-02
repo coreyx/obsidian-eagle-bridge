@@ -39,6 +39,7 @@ import { EagleSearchModal, ImagePasteChoiceModal, EagleLinkChoiceModal, EagleFol
 import { CMDSPACEEagleSettingTab } from './settings';
 import { formatMetadataCard, appendMetadataCard } from './metadata-card';
 import { createCloudProvider, isCloudProviderConfigured, isPublicUrlGone, getMimeType, getExtFromFilename, CloudProvider } from './cloud-providers';
+import { migrateSecrets } from './secrets';
 import { ClipboardSourceService, extractDomain, cleanUrl, isValidHttpUrl, isDirectImageUrl } from './clipboard-source';
 import { AiAssistant } from './ai-providers';
 
@@ -193,6 +194,12 @@ export default class CMDSPACELinkEagle extends Plugin {
 
 	async loadSettings(): Promise<void> {
 		const saved = (await this.loadData()) as Partial<CMDSPACEEagleSettings> | null;
+		// Settings saved by an older version hold passwords and API keys in plain text. Move them
+		// into secret storage before anything reads the settings, so data.json is never
+		// written again with a credential in it. `saved` is a fresh copy, safe to change.
+		const movedSecrets = saved
+			? migrateSecrets(saved as unknown as Record<string, unknown>, this.app.secretStorage)
+			: false;
 		this.settings = Object.assign({}, DEFAULT_SETTINGS, saved);
 		// Each AI provider keeps its own entry; fill in any that the saved settings predate,
 		// on copies so the defaults themselves are never edited
@@ -203,6 +210,20 @@ export default class CMDSPACELinkEagle extends Plugin {
 			gemini: { ...DEFAULT_SETTINGS.aiProviders.gemini, ...savedAi?.gemini },
 			'openai-compatible': { ...DEFAULT_SETTINGS.aiProviders['openai-compatible'], ...savedAi?.['openai-compatible'] },
 			lmstudio: { ...DEFAULT_SETTINGS.aiProviders.lmstudio, ...savedAi?.lmstudio },
+		};
+		// The same for the cloud providers, so one missing from the saved settings, or missing
+		// the id fields that replaced the plain credentials, still loads
+		const savedCloud = saved?.cloudProviders;
+		this.settings.cloudProviders = {
+			r2: { ...DEFAULT_SETTINGS.cloudProviders.r2, ...savedCloud?.r2 },
+			s3: { ...DEFAULT_SETTINGS.cloudProviders.s3, ...savedCloud?.s3 },
+			webdav: { ...DEFAULT_SETTINGS.cloudProviders.webdav, ...savedCloud?.webdav },
+			imghippo: { ...DEFAULT_SETTINGS.cloudProviders.imghippo, ...savedCloud?.imghippo },
+			custom: {
+				...DEFAULT_SETTINGS.cloudProviders.custom,
+				...savedCloud?.custom,
+				headerSecrets: { ...savedCloud?.custom?.headerSecrets },
+			},
 		};
 		// Copies again, so editing templates in settings never changes the built-in list
 		const savedTemplates = saved && Array.isArray(saved.aiHintTemplates) ? saved.aiHintTemplates : DEFAULT_AI_HINT_TEMPLATES;
@@ -262,6 +283,8 @@ export default class CMDSPACELinkEagle extends Plugin {
 			delete legacy.eagleEmbedUrlMode;
 			await this.saveSettings();
 		}
+		// Last, so the file is written once with everything migrated, credentials included
+		if (movedSecrets) await this.saveSettings();
 	}
 
 	// Replaces every setting with an imported set, then reloads them the way startup does so
