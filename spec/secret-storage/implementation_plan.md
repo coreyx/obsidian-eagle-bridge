@@ -69,7 +69,7 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 #### [MODIFY] `src/main.ts`
 - [x] **TASK-6:** In `loadSettings`, run `migrateSecrets(this.settings, this.app.secretStorage)` before the other migrations and save when it reports a change, so the first load leaves `data.json` with no credential values. Fill missing provider entries so a `data.json` that predates a provider still loads.
 - [x] **TASK-7:** In `getActiveCloudProvider`, resolve the active provider's config through `resolveCloudConfig`, and the legacy R2 fallback through `r2ApiKeySecret`. A missing secret surfaces as an upload failure with the clear message, not an unauthenticated request.
-- [ ] **TASK-8:** In `saveSettings`, compute each provider's `enabled` flag with the new `isCloudProviderConfigured(config, reader)`. In `applyImportedSettings`, write any imported secret values to storage before saving the settings.
+- [x] **TASK-8:** In `saveSettings`, compute each provider's `enabled` flag with the new `isCloudProviderConfigured(config, reader)`. In `applyImportedSettings`, write any imported secret values to storage before saving the settings.
 
 #### [MODIFY] `src/api.ts`
 - [ ] **TASK-9:** Stop copying `r2ApiKey` out of settings in the constructor and `updateSettings`. Resolve the legacy R2 key through a secret reader at upload time (`src/api.ts:268`, `:316`) so no key is held in a field, and fail with the clear message when it is missing.

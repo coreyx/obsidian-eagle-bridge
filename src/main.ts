@@ -38,7 +38,7 @@ import {
 import { EagleSearchModal, ImagePasteChoiceModal, EagleLinkChoiceModal, EagleFolderPickerModal, CanvasNodeChoiceModal } from './modals';
 import { CMDSPACEEagleSettingTab } from './settings';
 import { formatMetadataCard, appendMetadataCard } from './metadata-card';
-import { createCloudProvider, isCloudProviderConfigured, isCloudProviderSetUp, isPublicUrlGone, getMimeType, getExtFromFilename, CloudProvider } from './cloud-providers';
+import { createCloudProvider, isCloudProviderSetUp, isPublicUrlGone, getMimeType, getExtFromFilename, CloudProvider } from './cloud-providers';
 import { migrateSecrets } from './secrets';
 import { ClipboardSourceService, extractDomain, cleanUrl, isValidHttpUrl, isDirectImageUrl } from './clipboard-source';
 import { AiAssistant } from './ai-providers';
@@ -288,8 +288,12 @@ export default class CMDSPACELinkEagle extends Plugin {
 	}
 
 	// Replaces every setting with an imported set, then reloads them the way startup does so
-	// the same checks and conversions apply.
-	async applyImportedSettings(settings: CMDSPACEEagleSettings): Promise<void> {
+	// the same checks and conversions apply. `secretValues` are the secrets the import file
+	// carried, by id; they go into secret storage first so the saved settings never hold them.
+	async applyImportedSettings(settings: CMDSPACEEagleSettings, secretValues: Record<string, string> = {}): Promise<void> {
+		for (const [id, value] of Object.entries(secretValues)) {
+			this.app.secretStorage.setSecret(id, value);
+		}
 		await this.saveData(settings);
 		await this.loadSettings();
 		// Also hands the new settings to the Eagle API client
@@ -300,9 +304,12 @@ export default class CMDSPACELinkEagle extends Plugin {
 	}
 
 	async saveSettings(): Promise<void> {
-		// Keep each provider's stored `enabled` flag in sync with its credentials
+		// Keep each provider's stored `enabled` flag in sync with its settings. This goes by the
+		// saved secret ids, not by whether each secret has a value on this computer, so the
+		// file reads the same everywhere and a vault under git does not change from one
+		// machine to the next.
 		for (const config of Object.values(this.settings.cloudProviders)) {
-			config.enabled = isCloudProviderConfigured(config);
+			config.enabled = isCloudProviderSetUp(config);
 		}
 		await this.saveData(this.settings);
 		if (this.api) {
