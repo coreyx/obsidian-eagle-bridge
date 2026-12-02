@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Credentials Moved Out of `data.json`**: AI provider API keys, the R2, ImgHippo and S3 keys, the WebDAV user name and password, and the values of custom upload headers are now kept in Obsidian's secret storage. `data.json` holds only the name of each secret, so a vault's `.obsidian` folder can be put in git. The first start after updating moves your saved credentials over and removes them from `data.json`; nothing needs re-entering on that computer.
+
+### Added
+- **Secret Pickers in Settings**: Each credential field is a picker for a secret, instead of a text box. The custom upload provider lists its headers, each with a name and a secret.
+- **Clear Error for a Missing Secret**: If a chosen secret has no value on this computer, an upload or AI request stops with "The secret '…' is not set" and sends nothing, instead of going out without credentials or switching to another cloud provider.
+
+### Changed
+- **Obsidian 1.11.4 or newer is required**, the first version with secret storage.
+- **Export and Import**: A settings file now lists secret names, and carries their values only when "Include passwords and API keys" is on. Files from earlier versions and plain copies of `data.json` can still be imported; their credentials go to secret storage. Before importing, you are told which existing secrets the file would replace, by name.
+- **A New Computer Needs Its Secrets Entered Once**: Secrets are kept by Obsidian on each computer, not in the vault, so a vault opened on another computer shows the same secret names with no values until you enter them there or import an export that includes them.
+
 ## [1.14.0] - 2026-10-12
 
 ### Added

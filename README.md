@@ -207,7 +207,7 @@ Choose the model under **Settings → AI**. Nothing is selected by default.
 - Requests run one at a time, so clicking several wands at once is fine.
 - An image takes roughly 1,500 tokens of the model's context, and thinking uses the same context. Load a reasoning model with a context length of 16,000 tokens or more; 8,000 is enough with effort set to None.
 
-Each click sends the image, scaled down to at most 1568 pixels on its long side, to the selected provider; a tag request also sends your Eagle tag names and how often each is used. With LM Studio, nothing leaves your computer. API keys are stored in the vault's plugin settings file.
+Each click sends the image, scaled down to at most 1568 pixels on its long side, to the selected provider; a tag request also sends your Eagle tag names and how often each is used. With LM Studio, nothing leaves your computer. API keys are kept in Obsidian's secret storage, not in the vault (see **Where credentials are kept** below).
 
 ### Cloud Upload
 
@@ -257,15 +257,23 @@ The settings are organized into six tabs:
 
 ![Settings](assets/CMDS-eagle6.png)
 
+### Where credentials are kept
+
+API keys, passwords, S3 keys, the WebDAV user name and the values of custom upload headers are kept in Obsidian's secret storage (Obsidian 1.11.4 or newer). Each credential field in the settings is a picker for a secret. The plugin's `data.json` holds only the name of the secret, so the vault's `.obsidian` folder can go in git without leaking anything.
+
+- Updating from an earlier version moves your saved credentials into secret storage on first start and removes them from `data.json`.
+- Secrets belong to Obsidian on each computer, not to the vault. On another computer the same secret names show with no values: enter them once there, or import an export made with **Include passwords and API keys** on.
+- If a chosen secret has no value, an upload or AI request stops with "The secret '…' is not set" and sends nothing.
+
 ### Export and Import
 
 **Settings → Extras → Export and import settings** saves every Eagle Bridge setting to a file and loads it again, as a backup or to carry your setup to another vault or computer.
 
 - **Export settings**: **Save to file** writes a `.json` file where you choose; **Copy** puts the same text on the clipboard.
-- **Include passwords and API keys** is off by default. The export then leaves out your cloud storage and AI credentials (API keys, the WebDAV password, S3 keys and custom upload headers) but keeps server addresses, user names and model names. Turn it on to carry the credentials too; the file then holds them as readable text, so keep it somewhere private.
+- **Include passwords and API keys** is off by default. The export then lists which secrets are used but leaves out their values, and keeps server addresses and model names. Turn it on to carry the values too; the file then holds them as readable text, so keep it somewhere private.
 - **Import settings**: **Choose file** or **Paste**. You are shown the name of every setting that would change, and nothing changes until you confirm.
 
-An import only replaces what the file contains. A file exported without credentials leaves the credentials already saved in place, so loading it on a computer that is already set up does not sign you out of anything. Entries the file has that this version does not know are skipped and listed. A plain copy of the plugin's `data.json` can be imported the same way.
+An import only replaces what the file contains. A file exported without values leaves the secrets already saved in place, so loading it on a computer that is already set up does not sign you out of anything. If a file carries values, you are told which existing secrets it would replace, by name. Entries the file has that this version does not know are skipped and listed. A plain copy of the plugin's `data.json` can be imported the same way.
 
 ## Cloud Providers
 
