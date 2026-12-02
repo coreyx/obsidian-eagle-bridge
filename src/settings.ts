@@ -1639,6 +1639,60 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 					this.plugin.settings.cloudProviders.custom.publicUrl = value.trim();
 					await this.plugin.saveSettings();
 				}));
+
+		this.renderCustomHeaderSettings(containerEl);
+	}
+
+	// The custom server's request headers. A header's name is kept in the settings; its value,
+	// which usually carries a token, is a secret chosen here and never saved with them.
+	private renderCustomHeaderSettings(containerEl: HTMLElement): void {
+		const custom = this.plugin.settings.cloudProviders.custom;
+
+		new Setting(containerEl).setName('Request headers').setHeading();
+		containerEl.createEl('p', {
+			text: 'Sent with every upload, for example an Authorization header. Each value is a secret, so it stays out of the plugin\'s settings file. Removing a header does not delete its secret.',
+			cls: 'setting-item-description',
+		});
+
+		for (const name of Object.keys(custom.headerSecrets)) {
+			new Setting(containerEl)
+				.setName(name)
+				.addComponent(el => this.secretPicker(el, custom.headerSecrets[name], async (id) => {
+					custom.headerSecrets[name] = id;
+					await this.plugin.saveSettings();
+				}))
+				.addExtraButton(button => button
+					.setIcon('trash')
+					.setTooltip('Remove header')
+					.onClick(async () => {
+						delete custom.headerSecrets[name];
+						await this.plugin.saveSettings();
+						this.display();
+					}));
+		}
+
+		let newName = '';
+		new Setting(containerEl)
+			.setName('Add header')
+			.addText(text => text
+				.setPlaceholder('Header name, such as Authorization')
+				.onChange(value => { newName = value.trim(); }))
+			.addButton(button => button
+				.setButtonText('Add')
+				.onClick(async () => {
+					// The characters HTTP allows in a header name
+					if (!/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/.test(newName)) {
+						new Notice('✗ Enter a header name using letters, digits and hyphens.');
+						return;
+					}
+					if (newName in custom.headerSecrets) {
+						new Notice('✗ That header is already listed.');
+						return;
+					}
+					custom.headerSecrets[newName] = '';
+					await this.plugin.saveSettings();
+					this.display();
+				}));
 	}
 
 	private renderSearchFiltersSettings(containerEl: HTMLElement): void {
