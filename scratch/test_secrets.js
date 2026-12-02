@@ -1,0 +1,207 @@
+// Regression checks for moving credentials into Obsidian's secret storage.
+// Run from the repository root: node scratch/test_secrets.js
+//
+// The modules under test are bundled with esbuild into the system temp directory and run
+// against a fake in-memory secret store. Every credential here is an obviously synthetic
+// seed. Nothing in this script prints a credential value, even when a check fails; the last
+// check proves it by searching the script's own output for every seed.
+
+const esbuild = require('esbuild');
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+
+const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eagle-bridge-secrets-'));
+
+/** Bundles a source file to CommonJS in the temp directory and loads it. */
+function load(entry) {
+	const outfile = path.join(outDir, path.basename(entry, '.ts') + '.cjs');
+	esbuild.buildSync({
+		entryPoints: [path.join(__dirname, '..', entry)],
+		bundle: true,
+		format: 'cjs',
+		platform: 'node',
+		outfile,
+		logLevel: 'error',
+	});
+	return require(outfile);
+}
+
+const output = [];
+let failures = 0;
+
+/** Runs one check and prints its name with PASS or FAIL. Never prints a value. */
+function check(name, fn) {
+	let ok = false;
+	try { ok = fn() === true; } catch { ok = false; }
+	if (!ok) failures++;
+	const line = `${ok ? 'PASS' : 'FAIL'}  ${name}`;
+	output.push(line);
+	console.log(line);
+}
+
+/** An in-memory stand-in for app.secretStorage. */
+function fakeStore(initial = {}) {
+	const data = { ...initial };
+	return {
+		data,
+		getSecret: id => (id in data ? data[id] : null),
+		setSecret: (id, value) => { data[id] = value; },
+	};
+}
+
+// Every credential gets its own synthetic seed, so a leak of any one is detectable
+const SEEDS = {
+	anthropic: 'seed-ai-anthropic-0001',
+	openai: 'seed-ai-openai-0002',
+	gemini: 'seed-ai-gemini-0003',
+	compat: 'seed-ai-compat-0004',
+	lmstudio: 'seed-ai-lmstudio-0005',
+	r2: 'seed-cloud-r2-0006',
+	imghippo: 'seed-cloud-imghippo-0007',
+	s3id: 'seed-cloud-s3-id-0008',
+	s3key: 'seed-cloud-s3-key-0009',
+	davUser: 'seed-cloud-dav-user-0010',
+	davPass: 'seed-cloud-dav-pass-0011',
+	header: 'seed-cloud-header-0012',
+	legacyR2: 'seed-legacy-r2-0013',
+};
+
+/** Saved settings as an older version wrote them: every credential in plain text. */
+function plainSettings() {
+	return {
+		r2ApiKey: SEEDS.legacyR2,
+		aiProviders: {
+			anthropic: { apiKey: SEEDS.anthropic, model: 'm' },
+			openai: { apiKey: SEEDS.openai, model: 'm' },
+			gemini: { apiKey: SEEDS.gemini, model: 'm' },
+			'openai-compatible': { apiKey: SEEDS.compat, model: 'm', baseUrl: 'https://llm.example.com/v1' },
+			lmstudio: { apiKey: SEEDS.lmstudio, model: 'm', baseUrl: 'http://localhost:1234/v1' },
+		},
+		cloudProviders: {
+			r2: { type: 'r2', enabled: true, name: 'R2', workerUrl: 'https://r2.example.com', apiKey: SEEDS.r2, publicUrl: '' },
+			s3: { type: 's3', enabled: true, name: 'S3', endpoint: 'https://s3.example.com', region: 'r', bucket: 'b', accessKeyId: SEEDS.s3id, secretAccessKey: SEEDS.s3key, publicUrl: '' },
+			webdav: { type: 'webdav', enabled: true, name: 'DAV', serverUrl: 'https://dav.example.com', username: SEEDS.davUser, password: SEEDS.davPass, uploadPath: '/', publicUrl: '', disableShareLinkConversion: false },
+			imghippo: { type: 'imghippo', enabled: true, name: 'Hippo', apiKey: SEEDS.imghippo },
+			custom: { type: 'custom', enabled: true, name: 'Custom', uploadUrl: 'https://up.example.com', headers: { 'X-Upload-Token': SEEDS.header }, publicUrl: '' },
+		},
+	};
+}
+
+const secrets = load('src/secrets.ts');
+const seedValues = Object.values(SEEDS);
+const containsSeed = text => seedValues.some(seed => text.includes(seed));
+
+// ── Migration ────────────────────────────────────────────────────────────────
+
+{
+	const settings = plainSettings();
+	const store = fakeStore();
+	const changed = secrets.migrateSecrets(settings, store);
+
+	check('migration reports a change when plain credentials were present', () => changed === true);
+
+	check('migration stores every credential under its stable id', () =>
+		store.data['eagle-bridge-ai-anthropic-api-key'] === SEEDS.anthropic
+		&& store.data['eagle-bridge-ai-openai-api-key'] === SEEDS.openai
+		&& store.data['eagle-bridge-ai-gemini-api-key'] === SEEDS.gemini
+		&& store.data['eagle-bridge-ai-openai-compatible-api-key'] === SEEDS.compat
+		&& store.data['eagle-bridge-ai-lmstudio-api-key'] === SEEDS.lmstudio
+		&& store.data['eagle-bridge-r2-api-key'] === SEEDS.r2
+		&& store.data['eagle-bridge-imghippo-api-key'] === SEEDS.imghippo
+		&& store.data['eagle-bridge-s3-access-key-id'] === SEEDS.s3id
+		&& store.data['eagle-bridge-s3-secret-access-key'] === SEEDS.s3key
+		&& store.data['eagle-bridge-webdav-username'] === SEEDS.davUser
+		&& store.data['eagle-bridge-webdav-password'] === SEEDS.davPass
+		&& store.data['eagle-bridge-legacy-r2-api-key'] === SEEDS.legacyR2
+		&& store.data[secrets.customHeaderSecretId('X-Upload-Token')] === SEEDS.header);
+
+	check('migrated settings contain no credential value', () => !containsSeed(JSON.stringify(settings)));
+
+	check('migrated settings record an id for every credential', () =>
+		settings.r2ApiKeySecret === 'eagle-bridge-legacy-r2-api-key'
+		&& settings.aiProviders.anthropic.apiKeySecret === 'eagle-bridge-ai-anthropic-api-key'
+		&& settings.aiProviders.lmstudio.apiKeySecret === 'eagle-bridge-ai-lmstudio-api-key'
+		&& settings.cloudProviders.r2.apiKeySecret === 'eagle-bridge-r2-api-key'
+		&& settings.cloudProviders.s3.accessKeyIdSecret === 'eagle-bridge-s3-access-key-id'
+		&& settings.cloudProviders.s3.secretAccessKeySecret === 'eagle-bridge-s3-secret-access-key'
+		&& settings.cloudProviders.webdav.usernameSecret === 'eagle-bridge-webdav-username'
+		&& settings.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password'
+		&& settings.cloudProviders.imghippo.apiKeySecret === 'eagle-bridge-imghippo-api-key'
+		&& settings.cloudProviders.custom.headerSecrets['X-Upload-Token'] === 'eagle-bridge-custom-header-x-upload-token'
+		&& !('headers' in settings.cloudProviders.custom));
+
+	check('migration is idempotent: a second run changes nothing', () => {
+		const before = JSON.stringify(settings);
+		const storeBefore = JSON.stringify(store.data);
+		return secrets.migrateSecrets(settings, store) === false
+			&& JSON.stringify(settings) === before
+			&& JSON.stringify(store.data) === storeBefore;
+	});
+}
+
+{
+	// A config that already has an id is left alone, even when a plain leftover disagrees
+	const settings = plainSettings();
+	settings.cloudProviders.webdav.passwordSecret = 'my-own-secret';
+	const store = fakeStore({ 'my-own-secret': 'seed-existing-secret-9999' });
+	secrets.migrateSecrets(settings, store);
+	check('an existing secret id is kept and its secret is not rewritten', () =>
+		settings.cloudProviders.webdav.passwordSecret === 'my-own-secret'
+		&& store.data['my-own-secret'] === 'seed-existing-secret-9999'
+		&& store.data['eagle-bridge-webdav-password'] === undefined);
+	check('a plain leftover beside an existing id is removed from the settings', () =>
+		!containsSeed(JSON.stringify(settings)));
+}
+
+{
+	// A different value already stored under a stable id belongs to something else
+	const settings = plainSettings();
+	const store = fakeStore({ 'eagle-bridge-webdav-password': 'seed-someone-else-8888' });
+	secrets.migrateSecrets(settings, store);
+	check('a different value under a stable id is not overwritten', () =>
+		store.data['eagle-bridge-webdav-password'] === 'seed-someone-else-8888'
+		&& settings.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password-2'
+		&& store.data['eagle-bridge-webdav-password-2'] === SEEDS.davPass);
+
+	const same = plainSettings();
+	const sameStore = fakeStore({ 'eagle-bridge-webdav-password': SEEDS.davPass });
+	secrets.migrateSecrets(same, sameStore);
+	check('the same value already under a stable id is reused', () =>
+		same.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password'
+		&& sameStore.data['eagle-bridge-webdav-password-2'] === undefined);
+}
+
+check('migration tolerates settings with no providers', () => {
+	const store = fakeStore();
+	return secrets.migrateSecrets({}, store) === false
+		&& secrets.migrateSecrets({ aiProviders: {}, cloudProviders: {} }, store) === false;
+});
+
+// ── Resolving ────────────────────────────────────────────────────────────────
+
+{
+	const reader = fakeStore({ 'id-set': 'seed-resolve-7777' });
+	check('an unset id resolves to an empty string', () =>
+		secrets.resolveSecret(reader, '') === '' && secrets.resolveSecret(reader, undefined) === '');
+	check('a set id resolves to its value', () => secrets.resolveSecret(reader, 'id-set') === 'seed-resolve-7777');
+	check('a set id with no secret throws a clear error naming the id and no value', () => {
+		try {
+			secrets.resolveSecret(reader, 'id-gone');
+			return false;
+		} catch (error) {
+			return error instanceof secrets.SecretMissingError
+				&& error.message.includes('id-gone')
+				&& !error.message.includes('seed-');
+		}
+	});
+}
+
+// ── Finish ───────────────────────────────────────────────────────────────────
+
+// Last, so it covers everything printed above
+check('no credential value appears in this script\'s output', () => !containsSeed(output.join('\n')));
+
+fs.rmSync(outDir, { recursive: true, force: true });
+console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
+process.exit(failures === 0 ? 0 : 1);

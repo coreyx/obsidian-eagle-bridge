@@ -145,3 +145,92 @@ export function resolveCloudConfig(reader: SecretReader, config: AnyCloudProvide
 		}
 	}
 }
+
+type Json = Record<string, unknown>;
+
+const isJson = (value: unknown): value is Json =>
+	typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * Puts `value` in secret storage under `preferredId` and returns the id it ended up under.
+ * An id that already holds this same value is reused. One that holds a different value
+ * belongs to something else, so it is never overwritten: the next free numbered id is used
+ * (`-2`, `-3`, ...) instead.
+ */
+function storeUnderFreeId(store: SecretStore, preferredId: string, value: string): string {
+	for (let attempt = 1; ; attempt++) {
+		const id = attempt === 1 ? preferredId : `${preferredId}-${attempt}`;
+		const existing = store.getSecret(id);
+		if (existing === null || existing === '') {
+			store.setSecret(id, value);
+			return id;
+		}
+		if (existing === value) return id;
+	}
+}
+
+/** The object in the saved settings that holds a credential, if the settings have it. */
+function ownerOf(settings: Json, spec: CredentialSpec): Json | null {
+	if (spec.scope === 'legacy-r2') return settings;
+	const group = settings[spec.scope === 'ai' ? 'aiProviders' : 'cloudProviders'];
+	const owner = isJson(group) ? group[spec.owner] : undefined;
+	return isJson(owner) ? owner : null;
+}
+
+/**
+ * Moves every credential that is still saved as plain text in `settings` into secret storage
+ * and leaves its id in the settings, editing `settings` in place. Returns whether anything
+ * changed, so the caller knows to save.
+ *
+ * For each credential with a value and no id, the value is stored under its stable id (see
+ * storeUnderFreeId), the id is recorded, and the plain field is deleted. A credential that
+ * already has an id keeps it: if that secret has a value it is not touched and any plain
+ * leftover is just dropped; if the secret is empty, the leftover is stored there. After this
+ * runs, the settings hold no credential value. Values are never logged.
+ */
+export function migrateSecrets(settings: Json, store: SecretStore): boolean {
+	let changed = false;
+
+	for (const spec of CREDENTIALS) {
+		const owner = ownerOf(settings, spec);
+		if (!owner || !(spec.plainField in owner)) continue;
+
+		const plain = owner[spec.plainField];
+		const currentId = typeof owner[spec.idField] === 'string' ? owner[spec.idField] as string : '';
+		if (typeof plain === 'string' && plain !== '') {
+			if (currentId === '') {
+				owner[spec.idField] = storeUnderFreeId(store, spec.stableId, plain);
+			} else {
+				const stored = store.getSecret(currentId);
+				if (stored === null || stored === '') store.setSecret(currentId, plain);
+			}
+		}
+		delete owner[spec.plainField];
+		changed = true;
+	}
+
+	const cloud = settings.cloudProviders;
+	const custom = isJson(cloud) && isJson(cloud.custom) ? cloud.custom : null;
+	if (custom && 'headers' in custom) {
+		const headerSecrets: Record<string, string> = isJson(custom.headerSecrets)
+			? { ...custom.headerSecrets as Record<string, string> }
+			: {};
+		if (isJson(custom.headers)) {
+			for (const [name, value] of Object.entries(custom.headers)) {
+				if (typeof value !== 'string' || value === '') continue;
+				const currentId = headerSecrets[name] ?? '';
+				if (currentId === '') {
+					headerSecrets[name] = storeUnderFreeId(store, customHeaderSecretId(name), value);
+				} else {
+					const stored = store.getSecret(currentId);
+					if (stored === null || stored === '') store.setSecret(currentId, value);
+				}
+			}
+		}
+		custom.headerSecrets = headerSecrets;
+		delete custom.headers;
+		changed = true;
+	}
+
+	return changed;
+}
