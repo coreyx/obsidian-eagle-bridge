@@ -107,7 +107,7 @@ export default class CMDSPACELinkEagle extends Plugin {
 		console.log(`[Eagle Bridge] Loading plugin v${this.manifest.version}`);
 
 		await this.loadSettings();
-		this.api = new EagleApiService(this.settings);
+		this.api = new EagleApiService(this.settings, this.app.secretStorage);
 		this.clipboardSourceService = new ClipboardSourceService();
 
 		this.addCommand({

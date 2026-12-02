@@ -72,7 +72,7 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 - [x] **TASK-8:** In `saveSettings`, compute each provider's `enabled` flag with the new `isCloudProviderConfigured(config, reader)`. In `applyImportedSettings`, write any imported secret values to storage before saving the settings.
 
 #### [MODIFY] `src/api.ts`
-- [ ] **TASK-9:** Stop copying `r2ApiKey` out of settings in the constructor and `updateSettings`. Resolve the legacy R2 key through a secret reader at upload time (`src/api.ts:268`, `:316`) so no key is held in a field, and fail with the clear message when it is missing.
+- [x] **TASK-9:** Stop copying `r2ApiKey` out of settings in the constructor and `updateSettings`. Resolve the legacy R2 key through a secret reader at upload time (`src/api.ts:268`, `:316`) so no key is held in a field, and fail with the clear message when it is missing.
 
 #### [MODIFY] `src/cloud-providers.ts`
 - [x] **TASK-10:** Make `createCloudProvider(config, reader)` and `isCloudProviderConfigured(config, reader)` take the persisted config and a reader. `isCloudProviderConfigured` is true only when every required secret resolves non-empty. Provider classes (`R2Provider`, `S3Provider`, `WebDAVProvider`, `ImgHippoProvider`, `CustomProvider`) take the resolved config, so request code is unchanged. A missing secret returns `{ success: false, error }` before any `fetch`.

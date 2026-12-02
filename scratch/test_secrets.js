@@ -259,6 +259,31 @@ function cloudConfigs(ids) {
 	globalThis.__pendingChecks = Promise.all(pending);
 }
 
+// ── Legacy R2 upload through the Eagle API client ────────────────────────────
+
+{
+	const api = load('src/api.ts');
+	const settings = {
+		eagleApiBaseUrl: 'http://localhost:41595',
+		connectionTimeout: 1000,
+		r2WorkerUrl: 'https://r2.example.com',
+		r2ApiKeySecret: 'legacy-r2-id',
+		r2PublicUrl: 'https://cdn.example.com',
+	};
+	const client = new api.EagleApiService(settings, fakeStore());
+	const before = globalThis.__requestCount;
+	const legacy = Promise.all([
+		client.uploadToR2({ id: 'item1', name: 'a.png', tags: [] }),
+		client.testR2Connection(),
+	]).then(([upload, connected]) => {
+		check('legacy R2 upload with a missing secret fails with the secret named and sends no request', () =>
+			upload.success === false && /legacy-r2-id/.test(upload.error) && globalThis.__requestCount === before);
+		check('legacy R2 connection test with a missing secret reports not connected and sends no request', () =>
+			connected === false && globalThis.__requestCount === before);
+	});
+	globalThis.__pendingChecks = Promise.all([globalThis.__pendingChecks, legacy]);
+}
+
 // ── Finish ───────────────────────────────────────────────────────────────────
 
 // Waits for the upload checks above, then runs last so it covers everything printed

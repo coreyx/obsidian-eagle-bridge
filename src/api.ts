@@ -12,19 +12,22 @@ import {
 	EagleTag,
 	ImageSourceInfo,
 } from './types';
+import { SecretMissingError, SecretReader, resolveSecret } from './secrets';
 
 export class EagleApiService {
 	private baseUrl: string;
 	private timeout: number;
 	private r2WorkerUrl: string;
-	private r2ApiKey: string;
+	// Id of the secret holding the R2 key. The key is read from secret storage when a request
+	// needs it, so it is never kept in a field.
+	private r2ApiKeySecret: string;
 	private r2PublicUrl: string;
 
-	constructor(settings: CMDSPACEEagleSettings) {
+	constructor(settings: CMDSPACEEagleSettings, private readonly secrets: SecretReader) {
 		this.baseUrl = settings.eagleApiBaseUrl;
 		this.timeout = settings.connectionTimeout;
 		this.r2WorkerUrl = settings.r2WorkerUrl;
-		this.r2ApiKey = settings.r2ApiKey;
+		this.r2ApiKeySecret = settings.r2ApiKeySecret;
 		this.r2PublicUrl = settings.r2PublicUrl;
 	}
 
@@ -32,7 +35,7 @@ export class EagleApiService {
 		this.baseUrl = settings.eagleApiBaseUrl;
 		this.timeout = settings.connectionTimeout;
 		this.r2WorkerUrl = settings.r2WorkerUrl;
-		this.r2ApiKey = settings.r2ApiKey;
+		this.r2ApiKeySecret = settings.r2ApiKeySecret;
 		this.r2PublicUrl = settings.r2PublicUrl;
 	}
 
@@ -265,15 +268,16 @@ export class EagleApiService {
 	}
 
 	async testR2Connection(): Promise<boolean> {
-		if (!this.r2WorkerUrl || !this.r2ApiKey) {
+		if (!this.r2WorkerUrl || !this.r2ApiKeySecret) {
 			return false;
 		}
 		try {
+			// A secret that is chosen but has no value here throws, which counts as not connected
 			const response = await requestUrl({
 				url: `${this.r2WorkerUrl}/health`,
 				method: 'GET',
 				headers: {
-					'Authorization': `Bearer ${this.r2ApiKey}`,
+					'Authorization': `Bearer ${resolveSecret(this.secrets, this.r2ApiKeySecret)}`,
 				},
 			});
 			return response.status === 200;
@@ -313,7 +317,7 @@ export class EagleApiService {
 	}
 
 	async uploadToR2(item: EagleItem): Promise<R2UploadResult> {
-		if (!this.r2WorkerUrl || !this.r2ApiKey || !this.r2PublicUrl) {
+		if (!this.r2WorkerUrl || !this.r2ApiKeySecret || !this.r2PublicUrl) {
 			return { success: false, error: 'R2 settings not configured' };
 		}
 
@@ -324,6 +328,16 @@ export class EagleApiService {
 				key: existingKey,
 				filename: item.name,
 			};
+		}
+
+		// An item already in R2 needs no key. Otherwise read it now, so a missing secret fails
+		// with its name before any work is done
+		let r2ApiKey: string;
+		try {
+			r2ApiKey = resolveSecret(this.secrets, this.r2ApiKeySecret);
+		} catch (error) {
+			if (error instanceof SecretMissingError) return { success: false, error: error.message };
+			throw error;
 		}
 
 		try {
@@ -355,7 +369,7 @@ export class EagleApiService {
 			const response = await window.fetch(`${this.r2WorkerUrl}/upload`, {
 				method: 'POST',
 				headers: {
-					'Authorization': `Bearer ${this.r2ApiKey}`,
+					'Authorization': `Bearer ${r2ApiKey}`,
 				},
 				body: formData,
 			});
