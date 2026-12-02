@@ -1138,7 +1138,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Include passwords and API keys')
-			.setDesc('Off: an export leaves out your cloud storage and AI credentials, and importing it keeps whatever credentials are already saved here. On: the file contains them as readable text, so keep it somewhere private.')
+			.setDesc('Your credentials are kept in the secret storage of Obsidian, and a settings file lists only which secrets are used. Off: the file leaves out the values of those secrets, and importing it keeps the secrets already saved here. On: the file also contains the values as readable text, so keep it somewhere private.')
 			.addToggle(toggle => toggle
 				.setValue(this.exportIncludesSecrets)
 				.onChange((value) => {
@@ -1177,7 +1177,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 	}
 
 	private buildExportText(): string {
-		const file = buildSettingsExport(this.plugin.settings, this.plugin.manifest.version, this.exportIncludesSecrets);
+		const file = buildSettingsExport(this.plugin.settings, this.plugin.manifest.version, this.exportIncludesSecrets, this.app.secretStorage);
 		return JSON.stringify(file, null, '\t') + '\n';
 	}
 
@@ -1249,14 +1249,14 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 	private reviewSettingsImport(text: string): void {
 		let plan: SettingsImportPlan;
 		try {
-			plan = planSettingsImport(text, this.plugin.settings);
+			plan = planSettingsImport(text, this.plugin.settings, this.app.secretStorage);
 		} catch (error) {
 			new Notice(error instanceof Error ? error.message : 'This is not an Eagle Bridge settings file.');
 			return;
 		}
 
 		new SettingsImportModal(this.app, plan, this.plugin.manifest.version, async () => {
-			await this.plugin.applyImportedSettings(plan.settings);
+			await this.plugin.applyImportedSettings(plan.settings, plan.secretValues);
 			this.display();
 			new Notice(`Imported settings: ${plan.changed.length} changed`);
 		}).open();
@@ -1981,8 +1981,11 @@ class SettingsImportModal extends Modal {
 			});
 		}
 
+		// Secrets can differ while every setting matches, so they count as something to import
+		const secretCount = Object.keys(plan.secretValues).length;
+		const hasWork = plan.changed.length > 0 || secretCount > 0;
 		if (plan.changed.length === 0) {
-			contentEl.createEl('p', { text: 'It matches your current settings, so there is nothing to import.' });
+			if (!hasWork) contentEl.createEl('p', { text: 'It matches your current settings, so there is nothing to import.' });
 		} else {
 			contentEl.createEl('p', {
 				text: `${plan.changed.length} ${plan.changed.length === 1 ? 'setting' : 'settings'} will change:`,
@@ -1996,9 +1999,16 @@ class SettingsImportModal extends Modal {
 
 		contentEl.createEl('p', {
 			text: plan.includesSecrets
-				? 'This file includes passwords or API keys. They replace the ones saved here.'
-				: 'This file has no passwords or API keys. The ones saved here are kept.',
+				? `This file includes the values of ${secretCount} ${secretCount === 1 ? 'secret' : 'secrets'}. They are saved to Obsidian's secret storage.`
+				: 'This file has no passwords or API keys. The secrets saved here are kept.',
 		});
+		if (plan.overwrittenSecrets.length > 0) {
+			contentEl.createEl('p', {
+				// Ids only: a secret's value is never shown
+				text: `These secrets already exist here with a different value and will be replaced: ${plan.overwrittenSecrets.join(', ')}.`,
+				cls: 'cmdspace-eagle-setting-required',
+			});
+		}
 
 		if (plan.ignored.length > 0) {
 			contentEl.createEl('p', {
@@ -2008,14 +2018,14 @@ class SettingsImportModal extends Modal {
 		}
 
 		const buttons = contentEl.createDiv({ cls: 'modal-button-container' });
-		if (plan.changed.length > 0) {
+		if (hasWork) {
 			const importButton = buttons.createEl('button', { text: 'Import', cls: 'mod-cta' });
 			importButton.addEventListener('click', () => {
 				importButton.disabled = true;
 				void this.onConfirm().then(() => this.close());
 			});
 		}
-		buttons.createEl('button', { text: plan.changed.length > 0 ? 'Cancel' : 'Close' })
+		buttons.createEl('button', { text: hasWork ? 'Cancel' : 'Close' })
 			.addEventListener('click', () => this.close());
 	}
 
