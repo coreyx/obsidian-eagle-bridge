@@ -2,7 +2,7 @@
 	"id": "eagle-bridge",
 	"name": "Eagle Bridge",
 	"version": "1.14.0",
-	"minAppVersion": "1.5.7",
+	"minAppVersion": "1.11.4",
 	"description": "Connect Eagle asset library to your vault. Search, embed, and upload images to cloud (ImgHippo, R2, S3, WebDAV).",
 	"author": "Corey Struzan",
 	"authorUrl": "https://github.com/coreyx",

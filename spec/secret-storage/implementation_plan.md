@@ -100,7 +100,7 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 - [x] **TASK-18:** Regression script, run with `node scratch/test_secrets.js`. It bundles `src/secrets.ts`, `src/settings-transfer.ts` and `src/cloud-providers.ts` with esbuild (with an `obsidian` stub) into the system temp directory and uses a fake in-memory secret store seeded only with obviously synthetic values. See Verification Plan for the checks. It prints pass/fail per check and never prints a credential value, even on failure.
 
 #### [MODIFY] `manifest.json`
-- [ ] **TASK-19:** Set `minAppVersion` to `1.11.4`. `versions.json` is updated with the version bump at release time, not here.
+- [x] **TASK-19:** Set `minAppVersion` to `1.11.4`. `versions.json` is updated with the version bump at release time, not here.
 
 ## Verification Plan
 
