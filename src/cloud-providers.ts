@@ -1,12 +1,13 @@
 import { requestUrl } from 'obsidian';
 import { fsp } from './fs-utils';
+import { CREDENTIALS, SecretMissingError, SecretReader, resolveCloudConfig } from './secrets';
 import {
 	CloudUploadResult,
-	R2ProviderConfig,
-	S3ProviderConfig,
-	WebDAVProviderConfig,
-	ImgHippoProviderConfig,
-	CustomProviderConfig,
+	ResolvedR2ProviderConfig,
+	ResolvedS3ProviderConfig,
+	ResolvedWebDAVProviderConfig,
+	ResolvedImgHippoProviderConfig,
+	ResolvedCustomProviderConfig,
 	AnyCloudProviderConfig,
 } from './types';
 
@@ -65,7 +66,7 @@ function getMimeType(ext: string): string {
 }
 
 export class R2Provider implements CloudProvider {
-	constructor(private config: R2ProviderConfig) {}
+	constructor(private config: ResolvedR2ProviderConfig) {}
 
 	async upload(filePath: string, filename: string, mimeType: string): Promise<CloudUploadResult> {
 		if (!this.config.workerUrl || !this.config.apiKey) {
@@ -132,7 +133,7 @@ export class R2Provider implements CloudProvider {
 }
 
 export class S3Provider implements CloudProvider {
-	constructor(private config: S3ProviderConfig) {}
+	constructor(private config: ResolvedS3ProviderConfig) {}
 
 	async upload(filePath: string, filename: string, mimeType: string): Promise<CloudUploadResult> {
 		if (!this.config.endpoint || !this.config.accessKeyId || !this.config.secretAccessKey) {
@@ -278,7 +279,7 @@ export class S3Provider implements CloudProvider {
 }
 
 export class WebDAVProvider implements CloudProvider {
-	constructor(private config: WebDAVProviderConfig) {}
+	constructor(private config: ResolvedWebDAVProviderConfig) {}
 
 	// Upload directory as '' or '/dir[/sub]', without a trailing slash
 	private getUploadDir(): string {
@@ -548,7 +549,7 @@ export function resolveWebDAVPublicUrl(url: string, convertShareLinks = true): s
 export class ImgHippoProvider implements CloudProvider {
 	private readonly API_URL = 'https://api.imghippo.com/v1/upload';
 	
-	constructor(private config: ImgHippoProviderConfig) {}
+	constructor(private config: ResolvedImgHippoProviderConfig) {}
 
 	async upload(filePath: string, filename: string, mimeType: string): Promise<CloudUploadResult> {
 		if (!this.config.apiKey) {
@@ -653,7 +654,7 @@ export class ImgHippoProvider implements CloudProvider {
 }
 
 export class CustomProvider implements CloudProvider {
-	constructor(private config: CustomProviderConfig) {}
+	constructor(private config: ResolvedCustomProviderConfig) {}
 
 	async upload(filePath: string, filename: string, mimeType: string): Promise<CloudUploadResult> {
 		if (!this.config.uploadUrl) {
@@ -719,33 +720,80 @@ export class CustomProvider implements CloudProvider {
 	}
 }
 
-export function createCloudProvider(config: AnyCloudProviderConfig): CloudProvider | null {
-	switch (config.type) {
+/**
+ * Stands in for a provider whose credentials could not be read from secret storage. Every
+ * upload fails with the reason, and no request is made, so a missing secret can never turn
+ * into an unauthenticated request.
+ */
+class MissingSecretProvider implements CloudProvider {
+	constructor(private readonly reason: string, private readonly publicUrl: string) {}
+
+	async upload(): Promise<CloudUploadResult> {
+		return { success: false, error: this.reason };
+	}
+
+	async testConnection(): Promise<boolean> {
+		return false;
+	}
+
+	getPublicUrl(key: string): string {
+		return this.publicUrl && !key.startsWith('http') ? `${this.publicUrl}/${key}` : key;
+	}
+}
+
+/**
+ * Builds the provider for a saved config, reading its credentials from secret storage. When a
+ * credential was chosen but has no value here, the provider returned fails every upload with
+ * a message saying which secret to set, rather than the call throwing at some distance from
+ * where the user can fix it.
+ */
+export function createCloudProvider(config: AnyCloudProviderConfig, reader: SecretReader): CloudProvider | null {
+	let resolved;
+	try {
+		resolved = resolveCloudConfig(reader, config);
+	} catch (error) {
+		if (error instanceof SecretMissingError) return new MissingSecretProvider(error.message, config.type === 'custom' || config.type === 'imghippo' ? '' : config.publicUrl);
+		throw error;
+	}
+	switch (resolved.type) {
 		case 'r2':
-			return new R2Provider(config);
+			return new R2Provider(resolved);
 		case 's3':
-			return new S3Provider(config);
+			return new S3Provider(resolved);
 		case 'webdav':
-			return new WebDAVProvider(config);
+			return new WebDAVProvider(resolved);
 		case 'imghippo':
-			return new ImgHippoProvider(config);
+			return new ImgHippoProvider(resolved);
 		case 'custom':
-			return new CustomProvider(config);
+			return new CustomProvider(resolved);
 		default:
 			return null;
 	}
 }
 
-export function isCloudProviderConfigured(config: AnyCloudProviderConfig): boolean {
+/** Whether a credential's secret is chosen and has a value. */
+function hasSecret(reader: SecretReader, id: unknown): boolean {
+	return typeof id === 'string' && id !== '' && !!reader.getSecret(id);
+}
+
+/**
+ * Whether a provider has what it needs to work: its addresses, and a value in secret storage
+ * for every credential it requires. Checking storage, not just the saved ids, keeps a provider
+ * from counting as ready on a computer where its secrets have not been entered yet.
+ */
+export function isCloudProviderConfigured(config: AnyCloudProviderConfig, reader: SecretReader): boolean {
+	const credentialsPresent = CREDENTIALS
+		.filter(spec => spec.scope === 'cloud' && spec.owner === config.type && spec.required)
+		.every(spec => hasSecret(reader, (config as unknown as Record<string, unknown>)[spec.idField]));
 	switch (config.type) {
 		case 'r2':
-			return !!(config.workerUrl && config.apiKey);
+			return !!config.workerUrl && credentialsPresent;
 		case 's3':
-			return !!(config.endpoint && config.accessKeyId && config.secretAccessKey);
+			return !!config.endpoint && credentialsPresent;
 		case 'webdav':
-			return !!(config.serverUrl && config.username && config.password);
+			return !!config.serverUrl && credentialsPresent;
 		case 'imghippo':
-			return !!config.apiKey;
+			return credentialsPresent;
 		case 'custom':
 			return !!config.uploadUrl;
 		default:

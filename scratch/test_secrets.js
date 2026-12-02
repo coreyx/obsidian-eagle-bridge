@@ -13,6 +13,16 @@ const fs = require('fs');
 
 const outDir = fs.mkdtempSync(path.join(os.tmpdir(), 'eagle-bridge-secrets-'));
 
+// The plugin imports `requestUrl` from Obsidian, which does not exist outside the app. This
+// stand-in counts every request a provider tries to make, so a check can prove none was sent.
+const stubFile = path.join(outDir, 'obsidian-stub.cjs');
+fs.writeFileSync(stubFile, `
+	exports.requestUrl = async () => { globalThis.__requestCount++; return { status: 200, text: '', json: {}, headers: {} }; };
+`);
+globalThis.__requestCount = 0;
+// Providers also call window.fetch directly
+globalThis.window = { fetch: async () => { globalThis.__requestCount++; return { ok: true, status: 200, json: async () => ({}), text: async () => '' }; } };
+
 /** Bundles a source file to CommonJS in the temp directory and loads it. */
 function load(entry) {
 	const outfile = path.join(outDir, path.basename(entry, '.ts') + '.cjs');
@@ -22,6 +32,7 @@ function load(entry) {
 		format: 'cjs',
 		platform: 'node',
 		outfile,
+		alias: { obsidian: stubFile },
 		logLevel: 'error',
 	});
 	return require(outfile);
@@ -197,11 +208,60 @@ check('migration tolerates settings with no providers', () => {
 	});
 }
 
+// ── Cloud providers ──────────────────────────────────────────────────────────
+
+const cloud = load('src/cloud-providers.ts');
+
+/** Saved cloud provider configs, each pointing at secrets named in `ids`. */
+function cloudConfigs(ids) {
+	return {
+		r2: { type: 'r2', enabled: true, name: 'R2', workerUrl: 'https://r2.example.com', apiKeySecret: ids.r2, publicUrl: 'https://cdn.example.com' },
+		s3: { type: 's3', enabled: true, name: 'S3', endpoint: 'https://s3.example.com', region: 'r', bucket: 'b', accessKeyIdSecret: ids.s3id, secretAccessKeySecret: ids.s3key, publicUrl: '' },
+		webdav: { type: 'webdav', enabled: true, name: 'DAV', serverUrl: 'https://dav.example.com', usernameSecret: ids.davUser, passwordSecret: ids.davPass, uploadPath: '/', publicUrl: '', disableShareLinkConversion: false },
+		imghippo: { type: 'imghippo', enabled: true, name: 'Hippo', apiKeySecret: ids.imghippo },
+		custom: { type: 'custom', enabled: true, name: 'Custom', uploadUrl: 'https://up.example.com', headerSecrets: { 'X-Upload-Token': ids.header }, publicUrl: '' },
+	};
+}
+
+{
+	const ids = { r2: 'c-r2', s3id: 'c-s3id', s3key: 'c-s3key', davUser: 'c-user', davPass: 'c-pass', imghippo: 'c-hippo', header: 'c-header' };
+	const present = fakeStore(Object.fromEntries(Object.values(ids).map(id => [id, `seed-cloud-present-${id}`])));
+	const absent = fakeStore();
+	const configs = cloudConfigs(ids);
+
+	check('a provider counts as configured when every required secret has a value', () =>
+		Object.values(configs).every(config => cloud.isCloudProviderConfigured(config, present)));
+
+	check('a provider does not count as configured when a required secret has no value', () =>
+		['r2', 's3', 'webdav', 'imghippo'].every(type => !cloud.isCloudProviderConfigured(configs[type], absent)));
+
+	check('a provider does not count as configured when no secret was chosen', () =>
+		!cloud.isCloudProviderConfigured(cloudConfigs({ r2: '', s3id: '', s3key: '', davUser: '', davPass: '', imghippo: '', header: '' }).webdav, present));
+
+	check('a custom provider needs only its upload address', () =>
+		cloud.isCloudProviderConfigured(configs.custom, absent) === true);
+
+	const pending = [];
+	for (const type of ['r2', 's3', 'webdav', 'imghippo', 'custom']) {
+		const before = globalThis.__requestCount;
+		pending.push(cloud.createCloudProvider(configs[type], absent).upload('unused.png', 'unused.png', 'image/png').then(result => {
+			const ok = result.success === false
+				&& /is not set/.test(result.error)
+				&& globalThis.__requestCount === before;
+			check(`missing secret: ${type} upload fails before any request`, () => ok);
+			check(`missing secret: ${type} error holds no credential value`, () => !containsSeed(result.error));
+		}));
+	}
+	globalThis.__pendingChecks = Promise.all(pending);
+}
+
 // ── Finish ───────────────────────────────────────────────────────────────────
 
-// Last, so it covers everything printed above
-check('no credential value appears in this script\'s output', () => !containsSeed(output.join('\n')));
+// Waits for the upload checks above, then runs last so it covers everything printed
+(globalThis.__pendingChecks || Promise.resolve()).then(() => {
+	check('no credential value appears in this script\'s output', () => !containsSeed(output.join('\n')));
 
-fs.rmSync(outDir, { recursive: true, force: true });
-console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
-process.exit(failures === 0 ? 0 : 1);
+	fs.rmSync(outDir, { recursive: true, force: true });
+	console.log(failures === 0 ? '\nAll checks passed.' : `\n${failures} check(s) failed.`);
+	process.exit(failures === 0 ? 0 : 1);
+});
