@@ -308,6 +308,105 @@ function cloudConfigs(ids) {
 	globalThis.__pendingChecks = Promise.all([globalThis.__pendingChecks, ...aiChecks]);
 }
 
+// ── Export and import ────────────────────────────────────────────────────────
+
+{
+	const transfer = load('src/settings-transfer.ts');
+	const { DEFAULT_SETTINGS } = load('src/types.ts');
+	const fresh = () => JSON.parse(JSON.stringify(DEFAULT_SETTINGS));
+
+	// Settings as the current version saves them: ids only, with the values in a store
+	const current = fresh();
+	current.aiProviders.anthropic.apiKeySecret = 'eagle-bridge-ai-anthropic-api-key';
+	current.cloudProviders.webdav.usernameSecret = 'eagle-bridge-webdav-username';
+	current.cloudProviders.webdav.passwordSecret = 'eagle-bridge-webdav-password';
+	current.cloudProviders.custom.headerSecrets = { 'X-Upload-Token': 'eagle-bridge-custom-header-x-upload-token' };
+	const holding = () => fakeStore({
+		'eagle-bridge-ai-anthropic-api-key': SEEDS.anthropic,
+		'eagle-bridge-webdav-username': SEEDS.davUser,
+		'eagle-bridge-webdav-password': SEEDS.davPass,
+		'eagle-bridge-custom-header-x-upload-token': SEEDS.header,
+	});
+
+	const withoutValues = transfer.buildSettingsExport(current, '0.0.0', false, holding());
+	check('an export without secrets keeps the secret ids and carries no values', () =>
+		withoutValues.formatVersion === 2
+		&& withoutValues.includesSecrets === false
+		&& withoutValues.secretValues === undefined
+		&& withoutValues.settings.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password'
+		&& withoutValues.settings.cloudProviders.custom.headerSecrets['X-Upload-Token'] === 'eagle-bridge-custom-header-x-upload-token'
+		&& !containsSeed(JSON.stringify(withoutValues)));
+
+	const withValues = transfer.buildSettingsExport(current, '0.0.0', true, holding());
+	check('an export with secrets puts values in secretValues only, never in the settings', () =>
+		withValues.includesSecrets === true
+		&& withValues.secretValues['eagle-bridge-webdav-password'] === SEEDS.davPass
+		&& withValues.secretValues['eagle-bridge-custom-header-x-upload-token'] === SEEDS.header
+		&& Object.keys(withValues.secretValues).length === 4
+		&& !containsSeed(JSON.stringify(withValues.settings)));
+
+	check('an export leaves out a secret that has no value on this computer', () => {
+		const partial = transfer.buildSettingsExport(current, '0.0.0', true, fakeStore({ 'eagle-bridge-webdav-password': SEEDS.davPass }));
+		return JSON.stringify(Object.keys(partial.secretValues)) === '["eagle-bridge-webdav-password"]';
+	});
+
+	// A file from this version, brought into a computer whose store holds a different value
+	const target = fresh();
+	const elsewhere = fakeStore({ 'eagle-bridge-webdav-password': 'seed-other-computer-6666' });
+	const plan = transfer.planSettingsImport(JSON.stringify(withValues), target, elsewhere);
+	check('importing a current file returns its ids in the settings and its values apart', () =>
+		plan.settings.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password'
+		&& plan.secretValues['eagle-bridge-webdav-password'] === SEEDS.davPass
+		&& plan.includesSecrets === true
+		&& !containsSeed(JSON.stringify(plan.settings)));
+	check('an import names the secrets it would replace, by id only', () =>
+		JSON.stringify(plan.overwrittenSecrets) === '["eagle-bridge-webdav-password"]'
+		&& !containsSeed(JSON.stringify(plan.overwrittenSecrets))
+		&& !JSON.stringify(plan).includes('seed-other-computer'));
+	check('an import lists changed settings without any value', () =>
+		plan.changed.includes('cloudProviders.webdav.passwordSecret') && !containsSeed(plan.changed.join('\n')));
+
+	// A file from 1.14.0 and earlier, and a plain copy of data.json, hold values in the settings
+	const legacy = plainSettings();
+	const legacyFile = JSON.stringify({ format: 'eagle-bridge-settings', formatVersion: 1, pluginVersion: '1.14.0', exportedAt: '2026-01-01T00:00:00.000Z', includesSecrets: true, settings: legacy });
+	for (const [label, text] of [['a version 1 file', legacyFile], ['a plain data.json copy', JSON.stringify(plainSettings())]]) {
+		const legacyPlan = transfer.planSettingsImport(text, fresh(), fakeStore());
+		check(`importing ${label} converts its credentials to ids plus values`, () =>
+			legacyPlan.secretValues['eagle-bridge-webdav-password'] === SEEDS.davPass
+			&& legacyPlan.secretValues['eagle-bridge-ai-anthropic-api-key'] === SEEDS.anthropic
+			&& legacyPlan.secretValues['eagle-bridge-s3-secret-access-key'] === SEEDS.s3key
+			&& legacyPlan.secretValues['eagle-bridge-custom-header-x-upload-token'] === SEEDS.header
+			&& legacyPlan.secretValues['eagle-bridge-legacy-r2-api-key'] === SEEDS.legacyR2
+			&& legacyPlan.settings.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password'
+			&& legacyPlan.settings.r2ApiKeySecret === 'eagle-bridge-legacy-r2-api-key'
+			&& !containsSeed(JSON.stringify(legacyPlan.settings))
+			&& !containsSeed(legacyPlan.changed.join('\n') + legacyPlan.ignored.join('\n')));
+	}
+
+	check('an import without values leaves the ids and asks for no secrets', () => {
+		const idsOnly = transfer.planSettingsImport(JSON.stringify(withoutValues), fresh(), fakeStore());
+		return idsOnly.includesSecrets === false
+			&& Object.keys(idsOnly.secretValues).length === 0
+			&& idsOnly.settings.cloudProviders.webdav.passwordSecret === 'eagle-bridge-webdav-password';
+	});
+
+	check('an import ignores a secret entry with an id Obsidian would refuse', () => {
+		const file = JSON.parse(JSON.stringify(withValues));
+		file.secretValues['Not Valid!'] = 'seed-invalid-5555';
+		const guarded = transfer.planSettingsImport(JSON.stringify(file), fresh(), fakeStore());
+		return !('Not Valid!' in guarded.secretValues)
+			&& guarded.ignored.length === 1
+			&& !guarded.ignored.join('').includes('seed-invalid');
+	});
+
+	check('an import replaces the custom headers whole, so a removed header is gone', () => {
+		const base = fresh();
+		base.cloudProviders.custom.headerSecrets = { 'X-Old': 'old-id' };
+		const swapped = transfer.planSettingsImport(JSON.stringify(withoutValues), base, fakeStore());
+		return JSON.stringify(Object.keys(swapped.settings.cloudProviders.custom.headerSecrets)) === '["X-Upload-Token"]';
+	});
+}
+
 // ── Finish ───────────────────────────────────────────────────────────────────
 
 // Waits for the upload checks above, then runs last so it covers everything printed

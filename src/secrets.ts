@@ -234,3 +234,30 @@ export function migrateSecrets(settings: Json, store: SecretStore): boolean {
 
 	return changed;
 }
+
+/**
+ * Every secret id the settings point at, without repeats: each credential's id and the ids of
+ * the custom upload headers. Export uses this to know which secrets to read, and import to
+ * know which to write.
+ */
+export function collectSecretIds(settings: Json): string[] {
+	const ids = new Set<string>();
+	for (const spec of CREDENTIALS) {
+		const owner = ownerOf(settings, spec);
+		const id = owner ? owner[spec.idField] : undefined;
+		if (typeof id === 'string' && id !== '') ids.add(id);
+	}
+	const cloud = settings.cloudProviders;
+	const custom = isJson(cloud) && isJson(cloud.custom) ? cloud.custom : null;
+	if (custom && isJson(custom.headerSecrets)) {
+		for (const id of Object.values(custom.headerSecrets)) {
+			if (typeof id === 'string' && id !== '') ids.add(id);
+		}
+	}
+	return [...ids];
+}
+
+/** Whether `id` is one Obsidian accepts for a secret: lowercase letters, digits and dashes. */
+export function isValidSecretId(id: string): boolean {
+	return /^[a-z0-9]+(-[a-z0-9]+)*$/.test(id);
+}

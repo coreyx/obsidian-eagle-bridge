@@ -1,3 +1,4 @@
+import { SecretReader, collectSecretIds, isValidSecretId, migrateSecrets } from './secrets';
 import { CMDSPACEEagleSettings, DEFAULT_SETTINGS } from './types';
 
 // Exporting the settings to a file and importing them again, as a backup or to carry a setup
@@ -7,12 +8,16 @@ export const SETTINGS_EXPORT_FORMAT = 'eagle-bridge-settings';
 
 export interface SettingsExportFile {
 	format: typeof SETTINGS_EXPORT_FORMAT;
-	formatVersion: 1;
+	// 1 held passwords and API keys inside `settings`. 2 keeps only secret ids there and puts
+	// the values, when they are included at all, in `secretValues`. Both can be imported.
+	formatVersion: 2;
 	pluginVersion: string;
 	exportedAt: string;
 	// False when passwords and API keys were left out
 	includesSecrets: boolean;
 	settings: Record<string, unknown>;
+	// Secret id -> value, only when the export was asked to include secrets
+	secretValues?: Record<string, string>;
 }
 
 /** What importing a file would do, worked out before anything is changed. */
@@ -25,6 +30,11 @@ export interface SettingsImportPlan {
 	ignored: string[];
 	// Whether the file carries any password or API key
 	includesSecrets: boolean;
+	// The secrets the file carries, by id, to be written to secret storage if the import goes ahead
+	secretValues: Record<string, string>;
+	// Those of them that already exist here with a different value and would be replaced.
+	// Ids only: values are never listed.
+	overwrittenSecrets: string[];
 	pluginVersion: string | null;
 	exportedAt: string | null;
 }
@@ -35,12 +45,22 @@ const isPlainObject = (value: unknown): value is Json =>
 	typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /**
- * Whether a setting holds a credential, going by its name: anything called a key, secret,
- * password or token, and the custom upload provider's request headers, which usually carry
- * one. Matching by name means a credential added later is left out of exports without
- * anyone remembering to list it here.
+ * Whether a setting is the id of a secret, not a credential itself: a field whose name ends
+ * in "Secret", or the custom upload provider's map of header names to ids. Ids are only names,
+ * so they are always exported; without them a restored setup would not know which secrets to use.
+ */
+function isSecretIdSettingName(name: string): boolean {
+	return /Secret$/.test(name) || name === 'headerSecrets';
+}
+
+/**
+ * Whether a setting holds a credential value, going by its name: anything called a key,
+ * secret, password or token, and the old custom upload headers, which usually carry one. The
+ * settings no longer save credentials, so this is a safety net: a credential added later
+ * under a plain field is still left out of exports without anyone remembering to list it here.
  */
 export function isSecretSettingName(name: string): boolean {
+	if (isSecretIdSettingName(name)) return false;
 	return /key|secret|password|token/i.test(name) || name === 'headers';
 }
 
@@ -49,26 +69,24 @@ function withoutSecrets(value: unknown): unknown {
 	const result: Json = {};
 	for (const [key, child] of Object.entries(value)) {
 		if (isSecretSettingName(key)) continue;
-		result[key] = withoutSecrets(child);
+		// Ids are kept whole. The keys inside the header map are header names, and a name such
+		// as "X-Upload-Token" would otherwise look like a credential and be dropped.
+		result[key] = isSecretIdSettingName(key) ? child : withoutSecrets(child);
 	}
 	return result;
 }
 
-function hasSecret(value: unknown): boolean {
-	if (!isPlainObject(value)) return false;
-	return Object.entries(value).some(([key, child]) => {
-		if (isSecretSettingName(key)) {
-			return isPlainObject(child) ? Object.keys(child).length > 0 : child !== '' && child != null;
-		}
-		return hasSecret(child);
-	});
-}
-
-/** The file written by an export. Only settings this version knows are included. */
+/**
+ * The file written by an export. Only settings this version knows are included. The settings
+ * carry secret ids only. With `includeSecrets`, the values of the secrets they point at are
+ * read from `reader` and written beside them; a secret with no value on this computer is left
+ * out rather than exported empty.
+ */
 export function buildSettingsExport(
 	settings: CMDSPACEEagleSettings,
 	pluginVersion: string,
 	includeSecrets: boolean,
+	reader: SecretReader,
 	now: Date = new Date()
 ): SettingsExportFile {
 	const known: Json = {};
@@ -77,14 +95,24 @@ export function buildSettingsExport(
 	}
 	// A copy, so the caller's settings are never touched
 	const copy = JSON.parse(JSON.stringify(known)) as Json;
-	const exported = includeSecrets ? copy : withoutSecrets(copy) as Json;
+	const exported = withoutSecrets(copy) as Json;
+
+	const secretValues: Record<string, string> = {};
+	if (includeSecrets) {
+		for (const id of collectSecretIds(exported)) {
+			const value = reader.getSecret(id);
+			if (value !== null && value !== '') secretValues[id] = value;
+		}
+	}
+	const carriesSecrets = Object.keys(secretValues).length > 0;
 	return {
 		format: SETTINGS_EXPORT_FORMAT,
-		formatVersion: 1,
+		formatVersion: 2,
 		pluginVersion,
 		exportedAt: now.toISOString(),
-		includesSecrets: includeSecrets && hasSecret(exported),
+		includesSecrets: carriesSecrets,
 		settings: exported,
+		...(carriesSecrets ? { secretValues } : {}),
 	};
 }
 
@@ -122,7 +150,7 @@ function mergeOver(existing: Json, incoming: Json, known: Json | null, path: str
 		// A top-level setting that is a map with built-in names (the cloud and AI providers)
 		// only takes those names; anything deeper is merged as it comes
 		const names = path === '' && isPlainObject(template) && Object.keys(template).length > 0 ? template : null;
-		result[key] = isPlainObject(value) && isPlainObject(current) && key !== 'headers'
+		result[key] = isPlainObject(value) && isPlainObject(current) && key !== 'headers' && key !== 'headerSecrets'
 			? mergeOver(current, value, names, here, ignored)
 			: value;
 	}
@@ -130,7 +158,7 @@ function mergeOver(existing: Json, incoming: Json, known: Json | null, path: str
 }
 
 function listChanges(before: unknown, after: unknown, path: string, changed: string[]): void {
-	if (isPlainObject(before) && isPlainObject(after) && !path.endsWith('.headers')) {
+	if (isPlainObject(before) && isPlainObject(after) && !path.endsWith('.headers') && !path.endsWith('.headerSecrets')) {
 		for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
 			listChanges(before[key], after[key], path ? `${path}.${key}` : key, changed);
 		}
@@ -144,7 +172,7 @@ function listChanges(before: unknown, after: unknown, path: string, changed: str
  * what importing it over `current` would do. Throws an Error with a message for the user
  * when the text is not such a file.
  */
-export function planSettingsImport(text: string, current: CMDSPACEEagleSettings): SettingsImportPlan {
+export function planSettingsImport(text: string, current: CMDSPACEEagleSettings, reader: SecretReader): SettingsImportPlan {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text.replace(/^﻿/, ''));
@@ -158,11 +186,13 @@ export function planSettingsImport(text: string, current: CMDSPACEEagleSettings)
 	let source: Json;
 	let pluginVersion: string | null = null;
 	let exportedAt: string | null = null;
+	let fileSecretValues: unknown;
 	if (parsed.format === SETTINGS_EXPORT_FORMAT) {
 		if (!isPlainObject(parsed.settings)) {
 			throw new Error('This settings file is damaged: it has no settings in it.');
 		}
 		source = parsed.settings;
+		fileSecretValues = parsed.secretValues;
 		pluginVersion = typeof parsed.pluginVersion === 'string' ? parsed.pluginVersion : null;
 		exportedAt = typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null;
 	} else if (Object.keys(parsed).some(key => key in DEFAULT_SETTINGS)) {
@@ -173,6 +203,33 @@ export function planSettingsImport(text: string, current: CMDSPACEEagleSettings)
 	}
 
 	const ignored: string[] = [];
+
+	// A file from an earlier version, or a copy of data.json, holds passwords and API keys in
+	// plain text. Run it through the same migration as startup, into a scratch store, so they
+	// arrive as ids plus values in `secretValues` like a current file's do.
+	const secretValues: Record<string, string> = {};
+	const scratch = {
+		getSecret: (id: string) => (id in secretValues ? secretValues[id] : null),
+		setSecret: (id: string, value: string) => { secretValues[id] = value; },
+	};
+	migrateSecrets(source, scratch);
+
+	// A current file lists its secrets' values beside the settings. Only well-formed entries
+	// are taken: setSecret refuses an id with other characters, and a value must be text.
+	if (isPlainObject(fileSecretValues)) {
+		for (const [id, value] of Object.entries(fileSecretValues)) {
+			if (typeof value === 'string' && value !== '' && isValidSecretId(id)) {
+				secretValues[id] = value;
+			} else {
+				ignored.push(`secretValues.${id}`);
+			}
+		}
+	}
+	const overwrittenSecrets = Object.keys(secretValues).filter(id => {
+		const existing = reader.getSecret(id);
+		return existing !== null && existing !== '' && existing !== secretValues[id];
+	});
+
 	const before = JSON.parse(JSON.stringify(current)) as Json;
 	const after = mergeOver(before, source, DEFAULT_SETTINGS as unknown as Json, '', ignored);
 	const changed: string[] = [];
@@ -182,7 +239,9 @@ export function planSettingsImport(text: string, current: CMDSPACEEagleSettings)
 		settings: after as unknown as CMDSPACEEagleSettings,
 		changed,
 		ignored,
-		includesSecrets: hasSecret(source),
+		includesSecrets: Object.keys(secretValues).length > 0,
+		secretValues,
+		overwrittenSecrets,
 		pluginVersion,
 		exportedAt,
 	};

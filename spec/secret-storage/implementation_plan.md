@@ -91,8 +91,8 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 ### Export and import
 
 #### [MODIFY] `src/settings-transfer.ts`
-- [ ] **TASK-16:** Stop treating `*Secret` id fields and `headerSecrets` as secrets in `isSecretSettingName`, since ids are names, not values, and must survive a "without passwords" export. Write `formatVersion` 2 with an optional `secretValues: Record<id, string>`, present only when the export includes secrets (values read from storage through a reader passed to `buildSettingsExport`).
-- [ ] **TASK-17:** In `planSettingsImport`, accept formatVersion 1 files and plain `data.json` copies by translating legacy plain credential fields (and `headers`, `r2ApiKey`) into ids plus `secretValues` through the same credential table. Return `secretValues` on the plan and report `changed` paths by id name only.
+- [x] **TASK-16:** Stop treating `*Secret` id fields and `headerSecrets` as secrets in `isSecretSettingName`, since ids are names, not values, and must survive a "without passwords" export. Write `formatVersion` 2 with an optional `secretValues: Record<id, string>`, present only when the export includes secrets (values read from storage through a reader passed to `buildSettingsExport`).
+- [x] **TASK-17:** In `planSettingsImport`, accept formatVersion 1 files and plain `data.json` copies by translating legacy plain credential fields (and `headers`, `r2ApiKey`) into ids plus `secretValues` through the same credential table. Return `secretValues` on the plan and report `changed` paths by id name only.
 
 ### Tests and manifest
 
