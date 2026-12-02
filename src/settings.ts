@@ -1,10 +1,11 @@
-import { App, FuzzySuggestModal, Modal, PluginSettingTab, Setting, Notice } from 'obsidian';
+import { App, FuzzySuggestModal, Modal, PluginSettingTab, SecretComponent, Setting, Notice } from 'obsidian';
 import { promises } from 'fs';
 import CMDSPACELinkEagle from './main';
 import { EagleApiService } from './api';
 import { WebDAVProvider, isCloudProviderConfigured } from './cloud-providers';
 import { getMetadataCardRows } from './metadata-card';
 import { SettingsImportPlan, buildSettingsExport, isNewerVersion, planSettingsImport, settingsExportFileName } from './settings-transfer';
+import { resolveSecret } from './secrets';
 import { AI_MAX_TAGS_LIMIT, AI_PROVIDER_LABELS, LM_STUDIO_DEFAULT_URL, detectLmStudio, listAiModels, resolveAiTagLimits, resolveNewTagFormat } from './ai-providers';
 import { 
 	CloudProviderType, 
@@ -812,14 +813,19 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 				.setName('Detection')
 				.setDesc('Looking for LM Studio…');
 			void (async () => {
-				const status = await detectLmStudio(config.baseUrl || LM_STUDIO_DEFAULT_URL, config.apiKey);
+				const apiKey = this.readSecretQuietly(config.apiKeySecret);
+				const status = await detectLmStudio(config.baseUrl || LM_STUDIO_DEFAULT_URL, apiKey);
 				let message: string;
 				if (status.state === 'ready') {
 					message = `✓ LM Studio detected with ${status.models.length} model${status.models.length === 1 ? '' : 's'} available.`;
 				} else if (status.state === 'needs-key') {
-					message = config.apiKey
-						? '⚠ LM Studio was detected, but it rejected the API key below.'
-						: '⚠ LM Studio was detected, but it requires an API key. Enter it below.';
+					if (apiKey) {
+						message = '⚠ LM Studio was detected, but it rejected the API key below.';
+					} else if (config.apiKeySecret) {
+						message = '⚠ LM Studio was detected, but the secret chosen below has no value on this computer.';
+					} else {
+						message = '⚠ LM Studio was detected, but it requires an API key. Choose it below.';
+					}
 				} else {
 					message = `⚠ LM Studio was not found at ${config.baseUrl || LM_STUDIO_DEFAULT_URL}. Start its local server, or check the address.`;
 				}
@@ -833,16 +839,13 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 			.setName(keyOptional ? 'API key (optional)' : 'API key')
 			.setDesc(keyOptional
 				? 'Only needed if the server requires one.'
-				: `Your ${label} API key. It is stored in this vault's plugin settings.`)
-			.addText(text => {
-				text.inputEl.type = 'password';
-				text
-					.setValue(config.apiKey)
-					.onChange(async (value) => {
-						config.apiKey = value.trim();
-						await this.plugin.saveSettings();
-					});
-			});
+				: `Your ${label} API key. Choose a secret or create one. It is kept in Obsidian's secret storage, not in the plugin's settings file.`)
+			.addComponent(el => new SecretComponent(this.app, el)
+				.setValue(config.apiKeySecret)
+				.onChange(async (id) => {
+					config.apiKeySecret = id;
+					await this.plugin.saveSettings();
+				}));
 
 		let modelDesc = 'A model that accepts images. Type its name, or use Browse to pick from the provider\'s list.';
 		if (provider === 'anthropic') {
@@ -866,7 +869,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 				.onClick(async () => {
 					button.setDisabled(true);
 					try {
-						const models = await listAiModels(provider, config);
+						const models = await listAiModels(provider, config, this.app.secretStorage);
 						if (models.length === 0) {
 							new Notice(`${label} did not list any models.`);
 							return;
@@ -916,7 +919,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 				.onClick(async () => {
 					button.setDisabled(true);
 					try {
-						const models = await listAiModels(provider, config);
+						const models = await listAiModels(provider, config, this.app.secretStorage);
 						let message = `✓ Connected to ${label}. ${models.length} model${models.length === 1 ? '' : 's'} available.`;
 						if (config.model && models.length > 0 && !models.includes(config.model)) {
 							message += ` The chosen model "${config.model}" is not in that list.`;
@@ -1079,13 +1082,26 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 		}
 	}
 
+	/**
+	 * The value of a chosen secret, or an empty string when none is chosen or it has no value
+	 * on this computer. For previews and detection, where a missing secret is shown as a
+	 * status rather than treated as an error.
+	 */
+	private readSecretQuietly(id: string): string {
+		try {
+			return resolveSecret(this.app.secretStorage, id);
+		} catch {
+			return '';
+		}
+	}
+
 	// With no provider chosen, offer LM Studio if one is running on this computer
 	private renderLmStudioOffer(containerEl: HTMLElement): void {
 		const offerEl = containerEl.createDiv();
 		const config = this.plugin.settings.aiProviders.lmstudio;
 
 		void (async () => {
-			const status = await detectLmStudio(config.baseUrl || LM_STUDIO_DEFAULT_URL, config.apiKey);
+			const status = await detectLmStudio(config.baseUrl || LM_STUDIO_DEFAULT_URL, this.readSecretQuietly(config.apiKeySecret));
 			if (status.state === 'not-found') return;
 
 			new Setting(offerEl)

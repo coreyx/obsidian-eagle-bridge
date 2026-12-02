@@ -83,7 +83,7 @@ Ids must be lowercase alphanumeric with dashes (Obsidian's rule), so header name
 ### Settings tab
 
 #### [MODIFY] `src/settings.ts`
-- [ ] **TASK-12:** Replace the password text inputs for the five AI providers (`src/settings.ts:838` and its siblings) with `new SecretComponent(this.app, el).setValue(id).onChange(...)`, saving the chosen id. Provider "Detect"/"List models" buttons use the resolved config.
+- [x] **TASK-12:** Replace the password text inputs for the five AI providers (`src/settings.ts:838` and its siblings) with `new SecretComponent(this.app, el).setValue(id).onChange(...)`, saving the chosen id. Provider "Detect"/"List models" buttons use the resolved config.
 - [ ] **TASK-13:** Do the same for the cloud providers: R2 `apiKey`, ImgHippo `apiKey`, S3 `accessKeyId` and `secretAccessKey`, WebDAV `username` and `password` (`src/settings.ts:1382`–`1539`). The WebDAV and ImgHippo "Test" buttons resolve first and show the clear message when a secret is missing.
 - [ ] **TASK-14:** Add the custom provider's header list: one row per entry in `headerSecrets` (name, `SecretComponent`, remove button) and an "Add header" row. Header values are never shown.
 - [ ] **TASK-15:** Update the export/import wiring (`src/settings.ts:1153`, `:1225`): the "Include passwords and API keys" toggle now means "include secret values". Without it the export carries ids only. The import preview lists secret names, never values.
