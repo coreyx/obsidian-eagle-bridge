@@ -5,7 +5,7 @@ import { EagleApiService } from './api';
 import { WebDAVProvider, isCloudProviderConfigured } from './cloud-providers';
 import { getMetadataCardRows } from './metadata-card';
 import { SettingsImportPlan, buildSettingsExport, isNewerVersion, planSettingsImport, settingsExportFileName } from './settings-transfer';
-import { resolveSecret } from './secrets';
+import { SecretMissingError, resolveCloudConfig, resolveSecret } from './secrets';
 import { AI_MAX_TAGS_LIMIT, AI_PROVIDER_LABELS, LM_STUDIO_DEFAULT_URL, detectLmStudio, listAiModels, resolveAiTagLimits, resolveNewTagFormat } from './ai-providers';
 import { 
 	CloudProviderType, 
@@ -28,6 +28,7 @@ import {
 	SUPPORTED_IMAGE_EXTENSIONS,
 	SUPPORTED_VIDEO_EXTENSIONS,
 	SUPPORTED_DOCUMENT_EXTENSIONS,
+	ResolvedWebDAVProviderConfig,
 } from './types';
 
 type SettingsTabId = 'connections' | 'cloud' | 'adding' | 'embedding' | 'ai' | 'extras';
@@ -172,7 +173,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 			.addButton(button => button
 				.setButtonText('Test')
 				.onClick(async () => {
-					const api = new EagleApiService(this.plugin.settings);
+					const api = new EagleApiService(this.plugin.settings, this.app.secretStorage);
 					const info = await api.getApplicationInfo();
 					if (info) {
 						new Notice(`✓ Connected to Eagle ${info.version} (${info.platform})`);
@@ -277,7 +278,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 		});
 
 		const activeProvider = this.plugin.settings.cloudProviders[this.plugin.settings.activeCloudProvider];
-		const hasProvider = !!activeProvider && isCloudProviderConfigured(activeProvider);
+		const hasProvider = !!activeProvider && isCloudProviderConfigured(activeProvider, this.app.secretStorage);
 		const hasPrefix = this.plugin.settings.eagleCustomUrlPrefix.trim().length > 0;
 
 		new Setting(containerEl)
@@ -520,7 +521,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 				.addButton(button => button
 					.setButtonText('Select Folder')
 					.onClick(async () => {
-						const api = new EagleApiService(this.plugin.settings);
+						const api = new EagleApiService(this.plugin.settings, this.app.secretStorage);
 						const folders = await api.listFolders();
 						
 						if (!folders || folders.length === 0) {
@@ -584,7 +585,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 					.setButtonText('Add Folder Mapping')
 					.setCta()
 					.onClick(async () => {
-						const api = new EagleApiService(this.plugin.settings);
+						const api = new EagleApiService(this.plugin.settings, this.app.secretStorage);
 						const connected = await api.isConnected();
 						if (!connected) {
 							new Notice('Eagle is not running. Please start Eagle and try again.');
@@ -1083,6 +1084,16 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 	}
 
 	/**
+	 * A picker for choosing or creating a secret, showing the one with id `current`. Only the
+	 * id is saved, through `onPick`; the secret's value stays in Obsidian's secret storage.
+	 */
+	private secretPicker(el: HTMLElement, current: string | undefined, onPick: (id: string) => Promise<void>): SecretComponent {
+		return new SecretComponent(this.app, el)
+			.setValue(current ?? '')
+			.onChange(async (id) => { await onPick(id); });
+	}
+
+	/**
 	 * The value of a chosen secret, or an empty string when none is chosen or it has no value
 	 * on this computer. For previews and detection, where a missing secret is shown as a
 	 * status rather than treated as an error.
@@ -1392,14 +1403,11 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('API Key')
-			.setDesc('API_KEY from Cloudflare Worker Variables')
-			.addText(text => text
-				.setPlaceholder('your-api-key-here')
-				.setValue(this.plugin.settings.cloudProviders.r2.apiKey)
-				.onChange(async (value) => {
-					this.plugin.settings.cloudProviders.r2.apiKey = value.trim();
-					await this.plugin.saveSettings();
-				}));
+			.setDesc('API_KEY from Cloudflare Worker Variables. Choose a secret or create one.')
+			.addComponent(el => this.secretPicker(el, this.plugin.settings.cloudProviders.r2.apiKeySecret, async (id) => {
+				this.plugin.settings.cloudProviders.r2.apiKeySecret = id;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Public URL')
@@ -1430,24 +1438,25 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('API Key')
-			.setDesc('Your ImgHippo API key from the settings page')
-			.addText(text => text
-				.setPlaceholder('Your ImgHippo API key')
-				.setValue(this.plugin.settings.cloudProviders.imghippo.apiKey)
-				.onChange(async (value) => {
-					this.plugin.settings.cloudProviders.imghippo.apiKey = value.trim();
-					await this.plugin.saveSettings();
-				}));
+			.setDesc('Your ImgHippo API key from the settings page. Choose a secret or create one.')
+			.addComponent(el => this.secretPicker(el, this.plugin.settings.cloudProviders.imghippo.apiKeySecret, async (id) => {
+				this.plugin.settings.cloudProviders.imghippo.apiKeySecret = id;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Test connection')
-			.setDesc('Check that an API key has been entered')
+			.setDesc('Check that an API key has been chosen')
 			.addButton(button => button
 				.setButtonText('Test')
 				.onClick(async () => {
 					const config = this.plugin.settings.cloudProviders.imghippo;
-					if (!config.apiKey) {
-						new Notice('✗ Please enter an API key first');
+					if (!config.apiKeySecret) {
+						new Notice('✗ Please choose an API key first');
+						return;
+					}
+					if (!this.readSecretQuietly(config.apiKeySecret)) {
+						new Notice(`✗ ${new SecretMissingError(config.apiKeySecret).message}`);
 						return;
 					}
 					new Notice('✓ ImgHippo API key configured');
@@ -1490,21 +1499,19 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Access Key ID')
-			.addText(text => text
-				.setValue(this.plugin.settings.cloudProviders.s3.accessKeyId)
-				.onChange(async (value) => {
-					this.plugin.settings.cloudProviders.s3.accessKeyId = value.trim();
-					await this.plugin.saveSettings();
-				}));
+			.setDesc('Choose a secret or create one.')
+			.addComponent(el => this.secretPicker(el, this.plugin.settings.cloudProviders.s3.accessKeyIdSecret, async (id) => {
+				this.plugin.settings.cloudProviders.s3.accessKeyIdSecret = id;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Secret Access Key')
-			.addText(text => text
-				.setValue(this.plugin.settings.cloudProviders.s3.secretAccessKey)
-				.onChange(async (value) => {
-					this.plugin.settings.cloudProviders.s3.secretAccessKey = value.trim();
-					await this.plugin.saveSettings();
-				}));
+			.setDesc('Choose a secret or create one.')
+			.addComponent(el => this.secretPicker(el, this.plugin.settings.cloudProviders.s3.secretAccessKeySecret, async (id) => {
+				this.plugin.settings.cloudProviders.s3.secretAccessKeySecret = id;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Public URL (optional)')
@@ -1538,24 +1545,19 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Username')
-			.addText(text => text
-				.setValue(this.plugin.settings.cloudProviders.webdav.username)
-				.onChange(async (value) => {
-					this.plugin.settings.cloudProviders.webdav.username = value.trim();
-					await this.plugin.saveSettings();
-				}));
+			.setDesc('Choose a secret or create one.')
+			.addComponent(el => this.secretPicker(el, this.plugin.settings.cloudProviders.webdav.usernameSecret, async (id) => {
+				this.plugin.settings.cloudProviders.webdav.usernameSecret = id;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Password')
-			.addText(text => {
-				text.inputEl.type = 'password';
-				text
-					.setValue(this.plugin.settings.cloudProviders.webdav.password)
-					.onChange(async (value) => {
-						this.plugin.settings.cloudProviders.webdav.password = value;
-						await this.plugin.saveSettings();
-					});
-			});
+			.setDesc('Choose a secret or create one.')
+			.addComponent(el => this.secretPicker(el, this.plugin.settings.cloudProviders.webdav.passwordSecret, async (id) => {
+				this.plugin.settings.cloudProviders.webdav.passwordSecret = id;
+				await this.plugin.saveSettings();
+			}));
 
 		new Setting(containerEl)
 			.setName('Upload path')
@@ -1597,9 +1599,13 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 				.onClick(async () => {
 					button.setDisabled(true);
 					try {
-						const provider = new WebDAVProvider(this.plugin.settings.cloudProviders.webdav);
+						const provider = new WebDAVProvider(resolveCloudConfig(this.app.secretStorage, this.plugin.settings.cloudProviders.webdav) as ResolvedWebDAVProviderConfig);
 						const result = await provider.checkConnection();
 						new Notice(`${result.ok ? '✓' : '✗'} ${result.message}`, 8000);
+					} catch (error) {
+						// A chosen secret with no value here is reported by name, not as a failure to connect
+						if (!(error instanceof SecretMissingError)) throw error;
+						new Notice(`✗ ${error.message}`, 8000);
 					} finally {
 						button.setDisabled(false);
 					}
@@ -1793,7 +1799,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 
 		// Shown inline every time the settings open, so a missing plugin is visible without a click
 		const check = async (notify: boolean): Promise<void> => {
-			const api = new EagleApiService(this.plugin.settings);
+			const api = new EagleApiService(this.plugin.settings, this.app.secretStorage);
 			const health = await api.checkExtraLinks(this.plugin.settings.extraLinksBaseUrl);
 			statusSetting.setDesc(`${health.ok ? '✓' : '⚠'} ${health.message}`);
 			statusSetting.descEl.toggleClass('cmdspace-eagle-setting-required', !health.ok);
@@ -1850,7 +1856,7 @@ export class CMDSPACEEagleSettingTab extends PluginSettingTab {
 				.addButton(button => button
 					.setButtonText('Select Folder')
 					.onClick(async () => {
-						const api = new EagleApiService(this.plugin.settings);
+						const api = new EagleApiService(this.plugin.settings, this.app.secretStorage);
 						const connected = await api.isConnected();
 						if (!connected) {
 							new Notice('Eagle is not running. Please start Eagle and try again.');
